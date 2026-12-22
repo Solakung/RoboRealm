@@ -262,18 +262,17 @@ export function createSkyDomeTexture(theme: SkyTheme): THREE.CanvasTexture {
   };
   const colors = stops[theme];
 
-  // Draw crisp fine-grained Bayer-dithered sky gradient
+  // Draw crisp retro 16-bit multi-band sky gradient (clean horizontal pixel bands, no stretched checker blocks)
+  const totalBands = 14;
   for (let y = 0; y < 128; y++) {
-    const t = y / 127;
+    const bandIdx = Math.floor((y / 128) * totalBands);
+    const t = bandIdx / (totalBands - 1);
     const scaled = t * (colors.length - 1);
     const idx = Math.min(colors.length - 2, Math.floor(scaled));
     const frac = scaled - idx;
-    for (let x = 0; x < 256; x++) {
-      const bayer = ((x & 1) * 2 + (y & 1) * 3) % 4;
-      const threshold = (bayer + 0.5) / 4;
-      ctx.fillStyle = frac > threshold ? colors[idx + 1] : colors[idx];
-      ctx.fillRect(x, y, 1, 1);
-    }
+    const col = new THREE.Color(colors[idx]).lerp(new THREE.Color(colors[idx + 1]), frac);
+    ctx.fillStyle = '#' + col.getHexString();
+    ctx.fillRect(0, y, 256, 1);
   }
 
   // Pixel stars in upper sky

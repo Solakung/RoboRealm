@@ -12,6 +12,7 @@ export interface InputState {
   meleePressed: boolean;
   cameraTogglePressed: boolean;
   pausePressed: boolean;
+  dockPressed: boolean;
 }
 
 /**
@@ -37,6 +38,7 @@ export class InputManager {
   private pendingMelee = false;
   private pendingCamToggle = false;
   private pendingPause = false;
+  private pendingDock = false;
 
   private targetCanvas: HTMLElement;
   private active = false;
@@ -107,11 +109,12 @@ export class InputManager {
     else if (btn === 'down') this.touchDown = down;
   }
 
-  public triggerAction(action: 'quickBoost' | 'melee' | 'camera' | 'pause'): void {
+  public triggerAction(action: 'quickBoost' | 'melee' | 'camera' | 'pause' | 'dock'): void {
     if (action === 'quickBoost') this.pendingQuickBoost = true;
     else if (action === 'melee') this.pendingMelee = true;
     else if (action === 'camera') this.pendingCamToggle = true;
     else if (action === 'pause') this.pendingPause = true;
+    else if (action === 'dock') this.pendingDock = true;
   }
 
   private bindEvents(): void {
@@ -125,6 +128,7 @@ export class InputManager {
         if (e.code === 'KeyC') this.pendingQuickBoost = true;
         if (e.code === 'KeyQ' || e.code === 'KeyF') this.pendingMelee = true;
         if (e.code === 'KeyV') this.pendingCamToggle = true;
+        if (e.code === 'KeyH') this.pendingDock = true;
       }
       this.keys.add(e.code);
       if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
@@ -242,12 +246,14 @@ export class InputManager {
       meleePressed: this.pendingMelee,
       cameraTogglePressed: this.pendingCamToggle,
       pausePressed: this.pendingPause,
+      dockPressed: this.pendingDock,
     };
 
     this.pendingQuickBoost = false;
     this.pendingMelee = false;
     this.pendingCamToggle = false;
     this.pendingPause = false;
+    this.pendingDock = false;
 
     return state;
   }

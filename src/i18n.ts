@@ -92,6 +92,14 @@ const DICT: Record<string, BilingualText> = {
   resetSave: { th: 'รีเซ็ตเซฟเกม', en: 'RESET SAVE DATA' },
   cameraTps: { th: 'มุมมองหลังหุ่น', en: 'TPS VIEW' },
   cameraCockpit: { th: 'มุมมองห้องนักบิน', en: 'COCKPIT VIEW' },
+  openWorld: { th: 'โลกเปิด (OPEN SECTOR)', en: 'OPEN WORLD SECTOR' },
+  openWorldDesc: {
+    th: 'บินสำรวจทะเลเมฆขนาดใหญ่ ยึดเสาเรดาร์ เก็บกล่องชิ้นส่วน ล่าบอสข้ามโซน และจอดซ่อม/แต่งหุ่นที่ยานแม่ Aegis-7 ได้ตลอดเวลา',
+    en: 'Freely roam the vast Cloud Sea, capture Sector Relays, loot Salvage Crates, hunt Roaming Bosses, and dock at Aegis-7 anytime.',
+  },
+  dockHangar: { th: 'เทียบท่าแต่งหุ่น [H]', en: 'DOCK HANGAR [H]' },
+  returnOpenWorld: { th: 'บินออกสู่โลกเปิด', en: 'LAUNCH TO OPEN SECTOR' },
+  repairingAtBase: { th: 'กำลังซ่อมแซมที่ฐานยานแม่ AEGIS-7 (+AP)', en: 'AEGIS-7 REPAIR FIELD ACTIVE (+AP)' },
 };
 
 export function t(key: string, lang: Language): string {

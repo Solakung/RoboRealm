@@ -197,11 +197,18 @@ export interface GameSettings {
   sensitivity: number;
 }
 
+export interface OpenWorldProgress {
+  collectedCrates: string[];
+  capturedRelays: string[];
+  defeatedBosses: string[];
+}
+
 export interface SaveData {
   credits: number;
   unlockedParts: string[];
   loadout: MechLoadout;
   missionRanks: Record<string, 'S' | 'A' | 'B' | 'C'>;
   arenaClears: string[];
+  openWorld: OpenWorldProgress;
   settings: GameSettings;
 }

@@ -12,6 +12,8 @@ export interface HudTargetInfo {
   isBoss: boolean;
   isFriendly?: boolean;
   isBeacon?: boolean;
+  isCrate?: boolean;
+  isBase?: boolean;
   worldDx: number; // relative to player on XZ plane
   worldDz: number;
 }
@@ -27,6 +29,7 @@ export interface HudSnapshot {
   headingRad: number;
   pitchRad: number;
   rollRad: number;
+  grounded: boolean;
   boosting: boolean;
   quickBoosting: boolean;
   damageFlash: number; // 0..1
@@ -38,6 +41,8 @@ export interface HudSnapshot {
   maxLocks: number;
   missileCharging: boolean;
   objectiveText: string;
+  zoneName?: string;
+  radarRange?: number;
   escortHpRatio?: number;
   bossName?: string;
   bossHpRatio?: number;
@@ -201,23 +206,30 @@ export class PixelHudRenderer {
       if (tgt.inFront && tgt.screenX >= 0.03 && tgt.screenX <= 0.97 && tgt.screenY >= 0.04 && tgt.screenY <= 0.96) {
         const tx = Math.round(tgt.screenX * w);
         const ty = Math.round(tgt.screenY * h);
-        const boxHalf = tgt.isBoss ? 11 : tgt.isBeacon ? 8 : 7;
-        const col = tgt.isFriendly ? '#3ef0d0' : tgt.isBeacon ? '#ffd23f' : tgt.lockCount > 0 ? '#ff3b4e' : '#ff9d2e';
+        const boxHalf = tgt.isBoss ? 11 : tgt.isBase ? 9 : tgt.isBeacon || tgt.isCrate ? 8 : 7;
+        const col =
+          tgt.isFriendly || tgt.isBase
+            ? '#3ef0d0'
+            : tgt.isCrate || tgt.isBeacon
+              ? '#ffd23f'
+              : tgt.lockCount > 0
+                ? '#ff3b4e'
+                : '#ff9d2e';
 
         // Corner brackets (pixel crisp)
         ctx.fillStyle = col;
-        // TL
         ctx.fillRect(tx - boxHalf, ty - boxHalf, 4, 1);
         ctx.fillRect(tx - boxHalf, ty - boxHalf, 1, 4);
-        // TR
         ctx.fillRect(tx + boxHalf - 3, ty - boxHalf, 4, 1);
         ctx.fillRect(tx + boxHalf, ty - boxHalf, 1, 4);
-        // BL
         ctx.fillRect(tx - boxHalf, ty + boxHalf, 4, 1);
         ctx.fillRect(tx - boxHalf, ty + boxHalf - 3, 1, 4);
-        // BR
         ctx.fillRect(tx + boxHalf - 3, ty + boxHalf, 4, 1);
         ctx.fillRect(tx + boxHalf, ty + boxHalf - 3, 1, 4);
+
+        if (tgt.isBase || tgt.isCrate || tgt.isBeacon) {
+          this.drawText(tgt.label, tx, ty - boxHalf - 6, col, 'center');
+        }
 
         // Multi-lock diamond indicator when locked!
         if (tgt.lockCount > 0) {
@@ -229,7 +241,7 @@ export class PixelHudRenderer {
         }
 
         // HP bar under enemy bracket
-        if (!tgt.isBeacon && tgt.hpRatio < 1) {
+        if (!tgt.isBeacon && !tgt.isCrate && !tgt.isBase && tgt.hpRatio < 1) {
           const bw = boxHalf * 2;
           ctx.fillStyle = 'rgba(0,0,0,0.75)';
           ctx.fillRect(tx - boxHalf, ty + boxHalf + 2, bw + 1, 2);
@@ -239,7 +251,7 @@ export class PixelHudRenderer {
 
         // Distance readout
         this.drawText(`${Math.round(tgt.distance)}M`, tx, ty + boxHalf + 5, col, 'center');
-      } else {
+      } else if (!tgt.isCrate || tgt.distance < 320) {
         // Off-screen directional indicator pinned near edge
         let dx = tgt.screenX - 0.5;
         let dy = tgt.screenY - 0.5;
@@ -250,7 +262,7 @@ export class PixelHudRenderer {
         const ang = Math.atan2(dy, dx);
         const rx = Math.round(cx + Math.cos(ang) * (w * 0.42));
         const ry = Math.round(cy + Math.sin(ang) * (h * 0.4));
-        const col = tgt.isFriendly ? '#3ef0d0' : tgt.isBeacon ? '#ffd23f' : '#ff4757';
+        const col = tgt.isFriendly || tgt.isBase ? '#3ef0d0' : tgt.isBeacon || tgt.isCrate ? '#ffd23f' : '#ff4757';
         ctx.fillStyle = col;
         ctx.fillRect(rx - 1, ry - 1, 3, 3);
         ctx.fillStyle = '#ffffff';
@@ -295,7 +307,7 @@ export class PixelHudRenderer {
       this.drawText(`LOCK ${snap.activeLockCount}/${snap.maxLocks}`, cx, cy + fcsR + 4, '#ff9d2e', 'center');
     }
 
-    // 5. Left & Right Ace-Combat Style Speed / Altitude Tapes
+    // 5. Left & Right Ace-Combat Style Speed / Altitude Tapes + Stance tag
     const tapeY = cy - 22;
     const tapeH = 44;
     ctx.fillStyle = 'rgba(10, 16, 24, 0.5)';
@@ -307,14 +319,18 @@ export class PixelHudRenderer {
     this.drawText(`${Math.round(snap.speed * 6)}`, cx - 50, cy - 2, '#3ef0d0', 'right');
     this.drawText('SPD', cx - 50, tapeY - 6, '#8fa6bd', 'right');
     this.drawText(`${Math.round(snap.altitude * 4)}`, cx + 51, cy - 2, '#3ef0d0', 'left');
-    this.drawText('ALT', cx + 51, tapeY - 6, '#8fa6bd', 'left');
+    this.drawText(snap.grounded ? 'GND' : 'ALT', cx + 51, tapeY - 6, snap.grounded ? '#ffd23f' : '#8fa6bd', 'left');
 
-    // 6. Top Compass & Boss / Escort Bar
+    // 6. Top Compass, Sector Zone Name & Boss / Escort Bar
     const deg = ((Math.round((-snap.headingRad * 180) / Math.PI) % 360) + 360) % 360;
     ctx.fillStyle = 'rgba(10, 16, 24, 0.65)';
     ctx.fillRect(cx - 38, 4, 76, 9);
     this.drawRectStroke(cx - 38, 4, 76, 9, 'rgba(62, 240, 208, 0.45)');
     this.drawText(`HDG ${String(deg).padStart(3, '0')}`, cx, 6, '#edf2f7', 'center');
+
+    if (snap.zoneName && !snap.bossName) {
+      this.drawText(snap.zoneName, cx, 16, '#ffd23f', 'center');
+    }
 
     if (snap.bossName && snap.bossHpRatio !== undefined) {
       const bw = Math.min(140, w - 80);
@@ -380,15 +396,13 @@ export class PixelHudRenderer {
     ctx.fillStyle = 'rgba(10, 18, 26, 0.78)';
     ctx.fillRect(radCx - radR, radCy - radR, radR * 2 + 1, radR * 2 + 1);
     this.drawRectStroke(radCx - radR, radCy - radR, radR * 2 + 1, radR * 2 + 1, 'rgba(62, 240, 208, 0.55)');
-    // Crosshair lines
     ctx.fillStyle = 'rgba(62, 240, 208, 0.18)';
     ctx.fillRect(radCx - radR + 1, radCy, radR * 2 - 1, 1);
     ctx.fillRect(radCx, radCy - radR + 1, 1, radR * 2 - 1);
 
-    // Rotate relative target XZ into player heading frame
     const cosH = Math.cos(snap.headingRad);
     const sinH = Math.sin(snap.headingRad);
-    const radarRange = 280;
+    const radarRange = snap.radarRange ?? 280;
     for (const tgt of snap.targets) {
       const rx = tgt.worldDx * cosH - tgt.worldDz * sinH;
       const rz = tgt.worldDx * sinH + tgt.worldDz * cosH;
@@ -396,10 +410,17 @@ export class PixelHudRenderer {
       const nz = Math.max(-1, Math.min(1, rz / radarRange));
       const px = Math.round(radCx + nx * (radR - 2));
       const py = Math.round(radCy + nz * (radR - 2));
-      ctx.fillStyle = tgt.isFriendly ? '#3ef0d0' : tgt.isBeacon ? '#ffd23f' : tgt.isBoss ? '#ff3b4e' : '#ff8a3d';
-      ctx.fillRect(px, py, tgt.isBoss ? 2 : 1, tgt.isBoss ? 2 : 1);
+      ctx.fillStyle =
+        tgt.isFriendly || tgt.isBase
+          ? '#3ef0d0'
+          : tgt.isBeacon || tgt.isCrate
+            ? '#ffd23f'
+            : tgt.isBoss
+              ? '#ff3b4e'
+              : '#ff8a3d';
+      const dotSize = tgt.isBoss || tgt.isBase ? 2 : 1;
+      ctx.fillRect(px, py, dotSize, dotSize);
     }
-    // Player center chevron
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(radCx, radCy - 1, 1, 2);
     ctx.fillRect(radCx - 1, radCy + 1, 3, 1);

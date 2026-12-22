@@ -20,7 +20,7 @@ import {
 } from '../data/catalog';
 import { ARENA_MISSIONS, CAMPAIGN_MISSIONS, getMissionById, RIVAL_PROFILES } from '../data/missions';
 import { getPortraitDataUrl } from '../engine/pixelTextures';
-import { RoboRealmEngine } from '../engine/combatEngine';
+import { OpenWorldHudStatus, RoboRealmEngine } from '../engine/combatEngine';
 import { audio } from '../engine/audio';
 import { resetSaveData, saveGameData } from '../storage';
 import { TouchControlsUI } from './touchControls';
@@ -40,6 +40,15 @@ export class AppUIController {
   private sortieTab: 'campaign' | 'arena' = 'campaign';
   private selectedMission: MissionDefinition | null = null;
   private lastResult: CombatResult | null = null;
+  private cameFromOpenWorld = false;
+  private openWorldStatus: OpenWorldHudStatus = {
+    zoneName: 'AEGIS-7 BASE',
+    nearBase: true,
+    cratesCollected: 0,
+    cratesTotal: 6,
+    relaysCaptured: 0,
+    relaysTotal: 4,
+  };
 
   private showSettings = false;
   private showPause = false;
@@ -89,6 +98,49 @@ export class AppUIController {
 
   private persist(): void {
     saveGameData(this.save);
+  }
+
+  public launchOpenWorld(): void {
+    audio.playUiClick(true);
+    this.selectedMission = null;
+    this.cameFromOpenWorld = true;
+    this.showPause = false;
+    this.activeRadio = null;
+    this.screen = 'combat';
+    this.engine.startOpenWorld(this.save.loadout, this.save.openWorld);
+    this.render();
+  }
+
+  public handleOpenWorldDock(): void {
+    audio.playUiClick(true);
+    this.cameFromOpenWorld = true;
+    this.showPause = false;
+    this.activeRadio = null;
+    this.screen = 'hangar';
+    this.engine.enterHangarMode(this.save.loadout);
+    this.render();
+  }
+
+  public handleOpenWorldReward(payload: { credits: number; crateId?: string; relayId?: string; bossId?: string }): void {
+    this.save.credits += payload.credits;
+    if (payload.crateId && !this.save.openWorld.collectedCrates.includes(payload.crateId)) {
+      this.save.openWorld.collectedCrates.push(payload.crateId);
+    }
+    if (payload.relayId && !this.save.openWorld.capturedRelays.includes(payload.relayId)) {
+      this.save.openWorld.capturedRelays.push(payload.relayId);
+    }
+    if (payload.bossId && !this.save.openWorld.defeatedBosses.includes(payload.bossId)) {
+      this.save.openWorld.defeatedBosses.push(payload.bossId);
+    }
+    this.persist();
+    if (this.screen === 'combat') this.renderCombatHudOverlay();
+  }
+
+  public handleOpenWorldStatus(status: OpenWorldHudStatus): void {
+    this.openWorldStatus = status;
+    if (this.screen === 'combat' && !this.showPause && !this.showSettings) {
+      this.renderCombatHudOverlay();
+    }
   }
 
   public showRadio(msg: RadioMessage): void {
@@ -167,7 +219,7 @@ export class AppUIController {
     this.root.innerHTML = `
       <div class="title-screen">
         <div class="title-top-bar">
-          <span class="px-badge cyan">PIXEL 3D // 60FPS WEB &amp; MOBILE</span>
+          <span class="px-badge cyan">PIXEL 3D // SEMI-OPEN WORLD &amp; MISSIONS</span>
           <div style="display:flex;gap:6px;">
             <button id="btn-lang" class="px-btn small">${l === 'th' ? 'TH / EN' : 'EN / TH'}</button>
             <button id="btn-settings" class="px-btn small">${t('settings', l)}</button>
@@ -179,9 +231,10 @@ export class AppUIController {
           <h1>${t('gameTitle', l)}</h1>
           <div class="title-sub">${t('gameSubtitle', l)}</div>
           <div class="title-actions">
-            <button id="btn-campaign" class="px-btn primary span-2">${t('startSortie', l)} // ${t('campaign', l)}</button>
-            <button id="btn-hangar" class="px-btn cyan">${t('hangar', l)}</button>
+            <button id="btn-openworld" class="px-btn primary span-2">★ ${t('openWorld', l)}</button>
+            <button id="btn-campaign" class="px-btn cyan">${t('campaign', l)}</button>
             <button id="btn-arena" class="px-btn">${t('arena', l)}</button>
+            <button id="btn-hangar" class="px-btn span-2">${t('hangar', l)}</button>
           </div>
           <div style="font-size:11px;color:var(--text-muted);">
             ${this.isTouchDevice() ? t('mobileHelp', l) : t('controlsHelp', l)}
@@ -190,25 +243,31 @@ export class AppUIController {
 
         <div class="title-footer">
           CALLSIGN: KESTREL &nbsp;|&nbsp; ${t('credits', l)}: <strong style="color:var(--gold)">${this.save.credits}</strong> &nbsp;|&nbsp;
-          ${l === 'th' ? 'ขับหุ่น 3D พิกเซลความเร็วสูง • ปรับแต่งระบบ TUNE • มุมมองห้องนักบิน' : 'HIGH-SPEED 3D PIXEL MECHA • TUNE CUSTOMIZATION • COCKPIT VIEW'}
+          ${l === 'th' ? 'เดินบนดาดฟ้า-บิน 3 มิติ • โลกเปิด 4 โซน • ปรับแต่ง TUNE • มุมมองห้องนักบิน' : 'WALK &amp; FLY 3D PIXEL MECHA • 4-ZONE OPEN SECTOR • TUNE • COCKPIT VIEW'}
         </div>
       </div>
     `;
 
+    this.root.querySelector('#btn-openworld')?.addEventListener('click', () => {
+      this.launchOpenWorld();
+    });
     this.root.querySelector('#btn-campaign')?.addEventListener('click', () => {
       audio.playUiClick(true);
+      this.cameFromOpenWorld = false;
       this.sortieTab = 'campaign';
       this.screen = 'sortie';
       this.render();
     });
     this.root.querySelector('#btn-arena')?.addEventListener('click', () => {
       audio.playUiClick(true);
+      this.cameFromOpenWorld = false;
       this.sortieTab = 'arena';
       this.screen = 'sortie';
       this.render();
     });
     this.root.querySelector('#btn-hangar')?.addEventListener('click', () => {
       audio.playUiClick(true);
+      this.cameFromOpenWorld = false;
       this.screen = 'hangar';
       this.engine.enterHangarMode(this.save.loadout);
       this.render();
@@ -363,7 +422,8 @@ export class AppUIController {
           </div>
           <div style="display:flex;align-items:center;gap:8px;">
             <span class="credits-pill">${t('credits', l)}: ${this.save.credits}</span>
-            <button id="btn-go-sortie" class="px-btn small primary">${t('startSortie', l)}</button>
+            <button id="btn-go-openworld" class="px-btn small primary">${t('returnOpenWorld', l)}</button>
+            <button id="btn-go-sortie" class="px-btn small cyan">${t('startSortie', l)}</button>
           </div>
         </div>
 
@@ -402,8 +462,12 @@ export class AppUIController {
       this.engine.enterTitleMode(this.save.loadout);
       this.render();
     });
+    this.root.querySelector('#btn-go-openworld')?.addEventListener('click', () => {
+      this.launchOpenWorld();
+    });
     this.root.querySelector('#btn-go-sortie')?.addEventListener('click', () => {
       audio.playUiClick(true);
+      this.cameFromOpenWorld = false;
       this.screen = 'sortie';
       this.render();
     });
@@ -667,7 +731,9 @@ export class AppUIController {
   private renderCombatHudOverlay(): void {
     const l = this.lang;
     const m = this.selectedMission;
+    const isOW = this.engine.isOpenWorldMode();
     const camLabel = this.engine.getCameraMode() === 'cockpit' ? 'COCKPIT' : 'TPS';
+    const ow = this.openWorldStatus;
 
     const radioHtml = this.activeRadio
       ? `
@@ -681,12 +747,27 @@ export class AppUIController {
       `
       : '';
 
-    this.root.innerHTML = `
-      <div class="combat-top-bar">
+    const objHtml = isOW
+      ? `
+        <div class="combat-obj-box">
+          <strong style="color:var(--cyan);">OPEN SECTOR</strong> // ${ow.zoneName}<br />
+          <span style="color:var(--gold);">CRATES ${ow.cratesCollected}/${ow.cratesTotal}</span> &nbsp;|&nbsp;
+          <span style="color:var(--cyan);">RELAYS ${ow.relaysCaptured}/${ow.relaysTotal}</span> &nbsp;|&nbsp;
+          <span style="color:#fff;">${this.save.credits} CR</span>
+          ${ow.nearBase ? `<div style="color:var(--cyan);margin-top:2px;">✚ ${t('repairingAtBase', l)}</div>` : ''}
+        </div>
+      `
+      : `
         <div class="combat-obj-box">
           <strong>${m?.code ?? ''}</strong> // ${m ? bt(m.objectiveLabel, l) : ''}
         </div>
+      `;
+
+    this.root.innerHTML = `
+      <div class="combat-top-bar">
+        ${objHtml}
         <div class="combat-quick-btns">
+          ${isOW && ow.nearBase ? `<button id="btn-dock" class="px-btn small primary">${t('dockHangar', l)}</button>` : ''}
           <button id="btn-cam" class="px-btn small cyan">${camLabel} [V]</button>
           <button id="btn-pause" class="px-btn small">PAUSE [ESC]</button>
         </div>
@@ -695,6 +776,9 @@ export class AppUIController {
       ${!this.isTouchDevice() && !this.save.settings.forceTouchControls ? `<div class="pointer-banner">${t('pointerHint', l)}</div>` : ''}
     `;
 
+    this.root.querySelector('#btn-dock')?.addEventListener('click', () => {
+      this.handleOpenWorldDock();
+    });
     this.root.querySelector('#btn-cam')?.addEventListener('click', () => {
       this.engine.toggleCameraMode();
       this.renderCombatHudOverlay();
@@ -771,6 +855,7 @@ export class AppUIController {
 
   private appendPauseModal(): void {
     const l = this.lang;
+    const isOW = this.engine.isOpenWorldMode();
     const modal = document.createElement('div');
     modal.className = 'modal-backdrop';
     modal.innerHTML = `
@@ -780,7 +865,7 @@ export class AppUIController {
         <button id="p-resume" class="px-btn primary">${t('resume', l)}</button>
         <button id="p-cam" class="px-btn cyan">${this.engine.getCameraMode() === 'cockpit' ? t('cameraTps', l) : t('cameraCockpit', l)}</button>
         <button id="p-settings" class="px-btn">${t('settings', l)}</button>
-        <button id="p-retry" class="px-btn">${t('retry', l)}</button>
+        ${!isOW ? `<button id="p-retry" class="px-btn">${t('retry', l)}</button>` : ''}
         <button id="p-abort" class="px-btn danger">${t('abort', l)}</button>
       </div>
     `;

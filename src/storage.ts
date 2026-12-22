@@ -22,6 +22,11 @@ export function createDefaultSave(): SaveData {
     loadout: JSON.parse(JSON.stringify(DEFAULT_LOADOUT)),
     missionRanks: {},
     arenaClears: [],
+    openWorld: {
+      collectedCrates: [],
+      capturedRelays: [],
+      defeatedBosses: [],
+    },
     settings: { ...DEFAULT_SETTINGS },
   };
 }
@@ -45,6 +50,11 @@ export function loadSaveData(): SaveData {
       },
       missionRanks: parsed.missionRanks ?? {},
       arenaClears: Array.isArray(parsed.arenaClears) ? parsed.arenaClears : [],
+      openWorld: {
+        collectedCrates: Array.isArray(parsed.openWorld?.collectedCrates) ? parsed.openWorld!.collectedCrates : [],
+        capturedRelays: Array.isArray(parsed.openWorld?.capturedRelays) ? parsed.openWorld!.capturedRelays : [],
+        defeatedBosses: Array.isArray(parsed.openWorld?.defeatedBosses) ? parsed.openWorld!.defeatedBosses : [],
+      },
       settings: { ...def.settings, ...(parsed.settings ?? {}) },
     };
   } catch {

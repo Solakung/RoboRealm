@@ -17,13 +17,15 @@ const engine = new RoboRealmEngine(gameCanvas, hudCanvas, save.loadout, {
   onRadio: (msg) => uiController?.showRadio(msg),
   onCombatEnd: (res) => uiController?.handleCombatEnd(res),
   onPauseToggle: () => uiController?.togglePause(),
-  onObjectiveUpdate: () => {},
+  onOpenWorldDock: () => uiController?.handleOpenWorldDock(),
+  onOpenWorldReward: (payload) => uiController?.handleOpenWorldReward(payload),
+  onOpenWorldStatusChange: (status) => uiController?.handleOpenWorldStatus(status),
 });
 
 const touchUI = new TouchControlsUI(touchLayer, engine.getInputManager());
 uiController = new AppUIController(uiLayer, engine, touchUI, save);
 
-// Unlock Web Audio & optionally engage Pointer Lock on viewport click during combat
+// Unlock Web Audio & optionally engage Pointer Lock on viewport click during gameplay
 gameCanvas.addEventListener('click', () => {
   audio.unlock();
   if (!('ontouchstart' in window)) {

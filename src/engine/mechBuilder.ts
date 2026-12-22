@@ -3,17 +3,50 @@ import { EnemyArchetype, MechColors, MechLoadout } from '../types';
 import { getPartById } from '../data/catalog';
 import { getArmorPixelTexture, getEnergyPixelTexture, getFramePixelTexture } from './pixelTextures';
 
+export interface LimbRig {
+  hip: THREE.Group;
+  knee: THREE.Group;
+  ankle: THREE.Group;
+}
+
+export interface ArmRig {
+  shoulder: THREE.Group;
+  elbow: THREE.Group;
+}
+
 export interface MechRig {
   root: THREE.Group;
-  body: THREE.Group;
-  rightArm: THREE.Group;
-  leftArm: THREE.Group;
+  body: THREE.Group; // pelvis/waist root for overall tilt & bob
+  torso: THREE.Group;
+  head: THREE.Group;
+  rightArm: ArmRig;
+  leftArm: ArmRig;
+  leftLeg: LimbRig;
+  rightLeg: LimbRig;
   wings: THREE.Group;
+  leftWingPivot: THREE.Group;
+  rightWingPivot: THREE.Group;
   thrusterFlames: THREE.Mesh[];
   meleeBlade: THREE.Mesh;
   muzzlePoint: THREE.Object3D;
   missilePointL: THREE.Object3D;
   missilePointR: THREE.Object3D;
+  animPhase: number;
+}
+
+export interface MechAnimParams {
+  mode: 'hangar' | 'title' | 'combat';
+  timeSec: number;
+  grounded: boolean;
+  speedRatio: number; // 0..1+
+  moveLocalX: number; // -1..1 (right positive)
+  moveLocalZ: number; // -1..1 (forward positive)
+  moveLocalY: number; // -1..1 (up positive)
+  pitchRad: number;
+  boosting: boolean;
+  quickBoosting: boolean;
+  recoil: number; // 0..1
+  meleeTimer: number; // >0 when slashing (0..0.3)
 }
 
 function makeMat(tex: THREE.Texture, emissiveHex?: string, emissiveIntensity = 0): THREE.MeshLambertMaterial {
@@ -34,6 +67,10 @@ function box(w: number, h: number, d: number, mat: THREE.Material, x = 0, y = 0,
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
   m.position.set(x, y, z);
   return m;
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * Math.min(1, t);
 }
 
 export interface MechStyleSpec {
@@ -63,12 +100,14 @@ export function loadoutToStyleSpec(loadout: MechLoadout): MechStyleSpec {
 }
 
 /**
- * Builds a sharply silhouetted, 100% pixel-textured humanoid Valkyrie-Frame mech.
- * Forward direction is -Z (Three.js camera convention).
+ * Builds an articulated, multi-joint 100% pixel-textured humanoid Valkyrie-Frame mech.
+ * Separate shoulder/elbow, hip/knee/ankle, waist/torso, head, and wing-flap pivots
+ * enable fluid walking, aerial hovering, jet-boost leaning, strafing, recoil, and blade slashes.
+ * Forward direction is -Z.
  */
 export function buildValkyrieMech(spec: MechStyleSpec): MechRig {
   const root = new THREE.Group();
-  const body = new THREE.Group();
+  const body = new THREE.Group(); // Pelvis level
   root.add(body);
 
   const primaryMat = makeMat(getArmorPixelTexture(spec.colors.primary, spec.colors.secondary));
@@ -76,266 +115,566 @@ export function buildValkyrieMech(spec: MechStyleSpec): MechRig {
   const frameMat = makeMat(getFramePixelTexture(spec.colors.frame));
   const glowMat = makeGlowMat(spec.colors.energy);
 
-  // --- CORE / TORSO ---
-  const coreGroup = new THREE.Group();
-  body.add(coreGroup);
+  // --- PELVIS / WAIST BASE ---
+  body.add(box(1.55, 0.52, 1.12, primaryMat, 0, -0.78, 0));
+  body.add(box(0.46, 0.72, 1.24, secondaryMat, 0, -0.84, -0.06)); // center skirt
+  // Side hip armor flaps
+  const skirtL = box(0.24, 0.65, 0.95, secondaryMat, -0.92, -0.92, 0.02);
+  skirtL.rotation.z = -0.18;
+  const skirtR = box(0.24, 0.65, 0.95, secondaryMat, 0.92, -0.92, 0.02);
+  skirtR.rotation.z = 0.18;
+  body.add(skirtL, skirtR);
+
+  // --- ARTICULATED TORSO (pivots at waist) ---
+  const torso = new THREE.Group();
+  torso.position.set(0, -0.46, 0);
+  body.add(torso);
+
+  // Waist mechanical joint cylinder
+  torso.add(box(0.95, 0.54, 0.85, frameMat, 0, 0.18, 0));
 
   if (spec.coreStyle === 1) {
     // TITAN-CORE: chunky angular fortress chest
-    coreGroup.add(box(2.1, 1.9, 1.5, primaryMat, 0, 0.35, 0));
-    coreGroup.add(box(2.3, 0.7, 1.65, secondaryMat, 0, 0.85, -0.05));
-    coreGroup.add(box(1.1, 0.55, 0.25, glowMat, 0, 0.35, -0.78));
+    torso.add(box(2.05, 1.65, 1.48, primaryMat, 0, 1.05, 0));
+    torso.add(box(2.22, 0.62, 1.62, secondaryMat, 0, 1.48, -0.05));
+    torso.add(box(1.05, 0.48, 0.22, glowMat, 0, 1.05, -0.78));
   } else if (spec.coreStyle === 2) {
-    // NOVA-REACTOR: twin reactor vents + sleek center
-    coreGroup.add(box(1.8, 1.8, 1.4, primaryMat, 0, 0.35, 0));
-    coreGroup.add(box(0.5, 0.9, 0.45, secondaryMat, -0.72, 0.55, -0.65));
-    coreGroup.add(box(0.5, 0.9, 0.45, secondaryMat, 0.72, 0.55, -0.65));
-    coreGroup.add(box(0.32, 0.65, 0.16, glowMat, -0.72, 0.55, -0.88));
-    coreGroup.add(box(0.32, 0.65, 0.16, glowMat, 0.72, 0.55, -0.88));
+    // NOVA-REACTOR: twin reactor vents
+    torso.add(box(1.78, 1.62, 1.38, primaryMat, 0, 1.05, 0));
+    torso.add(box(0.48, 0.85, 0.42, secondaryMat, -0.7, 1.22, -0.62));
+    torso.add(box(0.48, 0.85, 0.42, secondaryMat, 0.7, 1.22, -0.62));
+    torso.add(box(0.3, 0.6, 0.14, glowMat, -0.7, 1.22, -0.84));
+    torso.add(box(0.3, 0.6, 0.14, glowMat, 0.7, 1.22, -0.84));
   } else {
     // AEGIS-LIGHT: sleek fighter torso
-    coreGroup.add(box(1.75, 1.75, 1.35, primaryMat, 0, 0.35, 0));
-    coreGroup.add(box(1.15, 0.7, 1.55, secondaryMat, 0, 0.55, -0.1));
-    coreGroup.add(box(0.75, 0.3, 0.2, glowMat, 0, 0.6, -0.86));
+    torso.add(box(1.7, 1.58, 1.32, primaryMat, 0, 1.05, 0));
+    torso.add(box(1.12, 0.66, 1.52, secondaryMat, 0, 1.22, -0.1));
+    torso.add(box(0.72, 0.28, 0.2, glowMat, 0, 1.26, -0.86));
   }
-  // Waist & Pelvis
-  coreGroup.add(box(1.05, 0.6, 0.95, frameMat, 0, -0.68, 0));
-  coreGroup.add(box(1.65, 0.62, 1.2, primaryMat, 0, -1.15, 0));
-  coreGroup.add(box(0.45, 0.75, 1.3, secondaryMat, 0, -1.2, -0.06)); // center skirt
 
-  // --- HEAD ---
-  const headGroup = new THREE.Group();
-  headGroup.position.set(0, 1.65, -0.05);
-  body.add(headGroup);
+  // --- ARTICULATED HEAD ---
+  const head = new THREE.Group();
+  head.position.set(0, 2.02, -0.05);
+  torso.add(head);
 
-  headGroup.add(box(0.5, 0.32, 0.5, frameMat, 0, -0.25, 0)); // neck
+  head.add(box(0.46, 0.34, 0.46, frameMat, 0, -0.06, 0)); // neck joint
   if (spec.headStyle === 1) {
-    // VALKYRIE-X: sharp Gundam/AC-like twin V-fin
-    headGroup.add(box(0.95, 0.82, 1.05, primaryMat, 0, 0.15, 0));
-    headGroup.add(box(0.75, 0.24, 0.18, glowMat, 0, 0.16, -0.52));
-    const finL = box(0.95, 0.14, 0.14, secondaryMat, -0.48, 0.58, -0.45);
+    // VALKYRIE-X: sharp twin V-fin
+    head.add(box(0.92, 0.78, 1.02, primaryMat, 0, 0.36, 0));
+    head.add(box(0.74, 0.22, 0.18, glowMat, 0, 0.37, -0.51));
+    const finL = box(0.95, 0.14, 0.14, secondaryMat, -0.48, 0.78, -0.45);
     finL.rotation.z = -0.5;
-    const finR = box(0.95, 0.14, 0.14, secondaryMat, 0.48, 0.58, -0.45);
+    const finR = box(0.95, 0.14, 0.14, secondaryMat, 0.48, 0.78, -0.45);
     finR.rotation.z = 0.5;
-    headGroup.add(finL, finR);
-    headGroup.add(box(0.22, 0.42, 0.85, secondaryMat, 0, 0.65, 0.05));
+    head.add(finL, finR);
+    head.add(box(0.22, 0.4, 0.85, secondaryMat, 0, 0.84, 0.05));
   } else if (spec.headStyle === 2) {
-    // CYCLOPS-R: armored mono-eye recon head
-    headGroup.add(box(1.1, 0.85, 1.15, primaryMat, 0, 0.15, 0));
-    headGroup.add(box(0.92, 0.3, 0.2, frameMat, 0, 0.15, -0.55));
-    headGroup.add(box(0.32, 0.24, 0.2, glowMat, 0, 0.15, -0.62));
-    headGroup.add(box(0.18, 0.85, 0.18, secondaryMat, 0.48, 0.65, 0.2)); // antenna
+    // CYCLOPS-R: mono-eye recon
+    head.add(box(1.06, 0.82, 1.12, primaryMat, 0, 0.36, 0));
+    head.add(box(0.88, 0.28, 0.2, frameMat, 0, 0.36, -0.54));
+    head.add(box(0.32, 0.22, 0.2, glowMat, 0, 0.36, -0.6));
+    head.add(box(0.16, 0.85, 0.16, secondaryMat, 0.46, 0.86, 0.2));
   } else if (spec.headStyle === 3) {
-    // SERAPH-PRIME: tall crowned command unit
-    headGroup.add(box(0.92, 0.86, 1.05, primaryMat, 0, 0.16, 0));
-    headGroup.add(box(0.78, 0.22, 0.18, glowMat, 0, 0.18, -0.52));
-    headGroup.add(box(0.24, 0.72, 1.25, secondaryMat, 0, 0.72, 0.15));
-    headGroup.add(box(0.14, 0.55, 0.14, glowMat, -0.42, 0.68, -0.2));
-    headGroup.add(box(0.14, 0.55, 0.14, glowMat, 0.42, 0.68, -0.2));
+    // SERAPH-PRIME: crowned command
+    head.add(box(0.9, 0.84, 1.02, primaryMat, 0, 0.38, 0));
+    head.add(box(0.76, 0.22, 0.18, glowMat, 0, 0.4, -0.5));
+    head.add(box(0.22, 0.7, 1.22, secondaryMat, 0, 0.92, 0.15));
+    head.add(box(0.14, 0.52, 0.14, glowMat, -0.42, 0.88, -0.2));
+    head.add(box(0.14, 0.52, 0.14, glowMat, 0.42, 0.88, -0.2));
   } else {
     // KESTREL-01: clean fighter visor
-    headGroup.add(box(0.94, 0.78, 1.08, primaryMat, 0, 0.12, 0));
-    headGroup.add(box(0.8, 0.26, 0.18, glowMat, 0, 0.14, -0.54));
-    headGroup.add(box(0.24, 0.28, 0.9, secondaryMat, 0, 0.58, 0.05));
+    head.add(box(0.92, 0.76, 1.06, primaryMat, 0, 0.34, 0));
+    head.add(box(0.78, 0.25, 0.18, glowMat, 0, 0.36, -0.53));
+    head.add(box(0.24, 0.28, 0.88, secondaryMat, 0, 0.78, 0.05));
   }
 
-  // --- SHOULDER MISSILE PODS ---
+  // --- SHOULDER MISSILE PODS (attached to torso) ---
   const missilePointL = new THREE.Object3D();
   const missilePointR = new THREE.Object3D();
-  const podSize = spec.missileStyle === 1 ? [0.75, 0.78, 1.1] : spec.missileStyle === 2 ? [0.85, 0.68, 1.35] : [0.65, 0.62, 1.0];
-  const podL = box(podSize[0], podSize[1], podSize[2], secondaryMat, -1.45, 1.48, 0.35);
-  const podR = box(podSize[0], podSize[1], podSize[2], secondaryMat, 1.45, 1.48, 0.35);
-  const capL = box(podSize[0] * 0.78, podSize[1] * 0.72, 0.14, frameMat, -1.45, 1.48, 0.35 - podSize[2] * 0.5);
-  const capR = box(podSize[0] * 0.78, podSize[1] * 0.72, 0.14, frameMat, 1.45, 1.48, 0.35 - podSize[2] * 0.5);
-  missilePointL.position.set(-1.45, 1.7, 0.1);
-  missilePointR.position.set(1.45, 1.7, 0.1);
-  body.add(podL, podR, capL, capR, missilePointL, missilePointR);
+  const podSize =
+    spec.missileStyle === 1
+      ? [0.72, 0.74, 1.08]
+      : spec.missileStyle === 2
+        ? [0.82, 0.65, 1.32]
+        : [0.62, 0.58, 0.98];
+  const podL = box(podSize[0], podSize[1], podSize[2], secondaryMat, -1.35, 2.02, 0.35);
+  const podR = box(podSize[0], podSize[1], podSize[2], secondaryMat, 1.35, 2.02, 0.35);
+  const capL = box(podSize[0] * 0.78, podSize[1] * 0.72, 0.14, frameMat, -1.35, 2.02, 0.35 - podSize[2] * 0.5);
+  const capR = box(podSize[0] * 0.78, podSize[1] * 0.72, 0.14, frameMat, 1.35, 2.02, 0.35 - podSize[2] * 0.5);
+  missilePointL.position.set(-1.35, 2.25, 0.1);
+  missilePointR.position.set(1.35, 2.25, 0.1);
+  torso.add(podL, podR, capL, capR, missilePointL, missilePointR);
 
-  // --- ARMS ---
-  const buildArm = (side: -1 | 1): THREE.Group => {
-    const arm = new THREE.Group();
-    arm.position.set(side * 1.42, 0.9, 0);
+  // --- ARTICULATED ARMS (Shoulder -> Upper Arm -> Elbow -> Forearm) ---
+  const buildArticulatedArm = (side: -1 | 1): ArmRig => {
+    const shoulder = new THREE.Group();
+    shoulder.position.set(side * 1.32, 1.56, 0);
+    torso.add(shoulder);
+
+    // Shoulder joint ball/drum
+    shoulder.add(box(0.46, 0.46, 0.46, frameMat, 0, 0, 0));
 
     // Shoulder pauldron
     if (spec.armsStyle === 1) {
-      // BULWARK-H
-      arm.add(box(1.15, 1.05, 1.25, secondaryMat, side * 0.35, 0.2, 0));
-      arm.add(box(0.2, 0.8, 0.9, glowMat, side * 0.95, 0.2, 0));
+      shoulder.add(box(1.12, 0.98, 1.2, secondaryMat, side * 0.42, 0.18, 0));
+      shoulder.add(box(0.18, 0.74, 0.85, glowMat, side * 1.0, 0.18, 0));
     } else if (spec.armsStyle === 2) {
-      // RAZOR-SWEEP
-      const wingShoulder = box(1.35, 0.52, 1.1, secondaryMat, side * 0.45, 0.32, 0.05);
-      wingShoulder.rotation.z = side * 0.38;
-      arm.add(wingShoulder);
+      const wingShoulder = box(1.32, 0.46, 1.05, secondaryMat, side * 0.52, 0.28, 0.05);
+      wingShoulder.rotation.z = side * 0.36;
+      shoulder.add(wingShoulder);
     } else {
-      // STRIKER-A
-      arm.add(box(0.88, 0.78, 0.95, secondaryMat, side * 0.2, 0.16, 0));
+      shoulder.add(box(0.84, 0.72, 0.9, secondaryMat, side * 0.32, 0.16, 0));
     }
-    // Upper arm & forearm
-    arm.add(box(0.55, 1.05, 0.55, frameMat, side * 0.25, -0.55, 0));
-    arm.add(box(0.68, 1.15, 0.75, primaryMat, side * 0.25, -1.35, -0.22));
-    return arm;
+
+    // Upper Arm (clearly separated from torso)
+    shoulder.add(box(0.48, 0.98, 0.48, frameMat, side * 0.36, -0.58, 0));
+    shoulder.add(box(0.56, 0.62, 0.56, primaryMat, side * 0.36, -0.54, 0));
+
+    // Elbow pivot
+    const elbow = new THREE.Group();
+    elbow.position.set(side * 0.36, -1.14, 0);
+    shoulder.add(elbow);
+
+    // Elbow joint drum
+    elbow.add(box(0.44, 0.4, 0.44, frameMat, 0, 0, 0));
+    // Forearm + wrist guard
+    elbow.add(box(0.62, 1.08, 0.68, primaryMat, 0, -0.58, -0.06));
+    elbow.add(box(0.68, 0.34, 0.74, secondaryMat, 0, -0.95, -0.08));
+    // Hand manipulator
+    elbow.add(box(0.42, 0.36, 0.46, frameMat, 0, -1.24, -0.08));
+
+    return { shoulder, elbow };
   };
 
-  const rightArm = buildArm(1);
-  const leftArm = buildArm(-1);
-  body.add(rightArm, leftArm);
+  const rightArm = buildArticulatedArm(1);
+  const leftArm = buildArticulatedArm(-1);
 
-  // Primary Weapon mounted on Right Arm
+  // Primary Weapon mounted cleanly on Right Forearm/Hand
   const muzzlePoint = new THREE.Object3D();
   const gunGroup = new THREE.Group();
-  gunGroup.position.set(0.28, -1.4, -0.75);
+  gunGroup.position.set(0.06, -1.18, -0.45);
   if (spec.primaryStyle === 1) {
     // GATLING
-    gunGroup.add(box(0.58, 0.58, 1.25, frameMat, 0, 0, -0.35));
-    gunGroup.add(box(0.42, 0.42, 1.55, secondaryMat, 0, 0, -1.55));
+    gunGroup.add(box(0.54, 0.54, 1.2, frameMat, 0, 0, -0.35));
+    gunGroup.add(box(0.4, 0.4, 1.55, secondaryMat, 0, 0, -1.55));
     muzzlePoint.position.set(0, 0, -2.4);
   } else if (spec.primaryStyle === 2) {
     // PLASMA CASTER
-    gunGroup.add(box(0.54, 0.64, 1.85, primaryMat, 0, 0, -0.7));
-    gunGroup.add(box(0.62, 0.24, 1.2, glowMat, 0, 0.12, -1.0));
+    gunGroup.add(box(0.5, 0.6, 1.8, primaryMat, 0, 0, -0.7));
+    gunGroup.add(box(0.58, 0.22, 1.15, glowMat, 0, 0.12, -1.0));
     muzzlePoint.position.set(0, 0, -1.9);
   } else if (spec.primaryStyle === 3) {
     // RAILGUN
-    gunGroup.add(box(0.45, 0.58, 1.35, frameMat, 0, 0, -0.4));
-    gunGroup.add(box(0.16, 0.44, 2.5, secondaryMat, -0.16, 0.05, -1.85));
-    gunGroup.add(box(0.16, 0.44, 2.5, secondaryMat, 0.16, 0.05, -1.85));
-    gunGroup.add(box(0.12, 0.14, 2.3, glowMat, 0, 0.05, -1.85));
+    gunGroup.add(box(0.44, 0.54, 1.3, frameMat, 0, 0, -0.4));
+    gunGroup.add(box(0.15, 0.42, 2.45, secondaryMat, -0.15, 0.05, -1.85));
+    gunGroup.add(box(0.15, 0.42, 2.45, secondaryMat, 0.15, 0.05, -1.85));
+    gunGroup.add(box(0.12, 0.14, 2.25, glowMat, 0, 0.05, -1.85));
     muzzlePoint.position.set(0, 0, -3.2);
   } else {
     // PULSE RIFLE
-    gunGroup.add(box(0.42, 0.54, 1.9, frameMat, 0, 0, -0.75));
-    gunGroup.add(box(0.48, 0.25, 1.15, secondaryMat, 0, 0.18, -0.55));
-    gunGroup.add(box(0.18, 0.18, 0.75, glowMat, 0, 0.02, -1.65));
-    muzzlePoint.position.set(0, 0, -2.1);
+    gunGroup.add(box(0.4, 0.5, 1.85, frameMat, 0, 0, -0.72));
+    gunGroup.add(box(0.46, 0.24, 1.1, secondaryMat, 0, 0.18, -0.55));
+    gunGroup.add(box(0.18, 0.18, 0.72, glowMat, 0, 0.02, -1.62));
+    muzzlePoint.position.set(0, 0, -2.08);
   }
   gunGroup.add(muzzlePoint);
-  rightArm.add(gunGroup);
+  rightArm.elbow.add(gunGroup);
 
-  // Melee Blade Emitter on Left Arm (hidden/retracted unless slashing)
-  leftArm.add(box(0.32, 0.38, 1.05, secondaryMat, -0.35, -1.38, -0.55));
-  const bladeLen = spec.meleeStyle === 2 ? 5.2 : spec.meleeStyle === 1 ? 3.2 : 4.1;
+  // Left Forearm Shield/Emitter + Retractable Energy Blade
+  leftArm.elbow.add(box(0.24, 0.85, 0.92, secondaryMat, -0.38, -0.68, -0.25));
+  const bladeLen = spec.meleeStyle === 2 ? 5.2 : spec.meleeStyle === 1 ? 3.3 : 4.2;
   const bladeWidth = spec.meleeStyle === 2 ? 0.52 : 0.24;
-  const meleeBlade = box(bladeWidth, 0.16, bladeLen, glowMat, -0.35, -1.38, -1.1 - bladeLen * 0.5);
+  const meleeBlade = box(bladeWidth, 0.16, bladeLen, glowMat, -0.34, -0.95, -0.75 - bladeLen * 0.5);
   meleeBlade.visible = false;
-  leftArm.add(meleeBlade);
+  leftArm.elbow.add(meleeBlade);
 
-  // --- LEGS ---
-  const buildLeg = (side: -1 | 1): THREE.Group => {
-    const leg = new THREE.Group();
-    leg.position.set(side * 0.62, -1.45, 0);
-    if (spec.legsStyle === 1) {
-      // AERO-STRIDE (Reverse-Joint)
-      const thigh = box(0.62, 1.35, 0.72, primaryMat, 0, -0.55, -0.18);
-      thigh.rotation.x = 0.28;
-      const shin = box(0.56, 1.55, 0.68, secondaryMat, 0, -1.75, 0.25);
-      shin.rotation.x = -0.32;
-      const foot = box(0.65, 0.42, 1.35, frameMat, 0, -2.55, -0.2);
-      leg.add(thigh, shin, foot);
-    } else if (spec.legsStyle === 2) {
-      // FORTRESS-G (Heavy)
-      leg.add(box(0.88, 1.3, 0.95, primaryMat, 0, -0.6, 0));
-      leg.add(box(1.05, 1.45, 1.15, secondaryMat, 0, -1.85, 0.06));
-      leg.add(box(1.12, 0.48, 1.55, frameMat, 0, -2.65, -0.15));
-    } else {
-      // VANGUARD-L (Standard)
-      leg.add(box(0.7, 1.3, 0.8, primaryMat, 0, -0.6, 0));
-      leg.add(box(0.76, 1.45, 0.86, secondaryMat, 0, -1.82, 0.08));
-      leg.add(box(0.76, 0.42, 1.35, frameMat, 0, -2.6, -0.18));
-    }
-    // Calf thruster
-    leg.add(box(0.36, 0.42, 0.36, frameMat, 0, -1.75, 0.58));
-    return leg;
+  // --- ARTICULATED LEGS (Hip -> Thigh -> Knee -> Shin -> Ankle -> Foot) ---
+  const buildArticulatedLeg = (side: -1 | 1): LimbRig => {
+    const hip = new THREE.Group();
+    hip.position.set(side * 0.68, -1.04, 0); // Clear lateral stance spacing!
+    body.add(hip);
+
+    // Hip ball joint
+    hip.add(box(0.46, 0.44, 0.46, frameMat, 0, 0, 0));
+
+    // Thigh
+    const thighW = spec.legsStyle === 2 ? 0.82 : spec.legsStyle === 1 ? 0.58 : 0.66;
+    const thighD = spec.legsStyle === 2 ? 0.9 : 0.72;
+    hip.add(box(thighW, 1.24, thighD, primaryMat, 0, -0.66, 0));
+
+    // Knee pivot
+    const knee = new THREE.Group();
+    knee.position.set(0, -1.32, spec.legsStyle === 1 ? 0.12 : 0);
+    hip.add(knee);
+
+    // Mechanical Knee joint + Knee armor guard
+    knee.add(box(0.5, 0.42, 0.54, frameMat, 0, 0, 0));
+    knee.add(box(thighW * 0.88, 0.52, 0.3, secondaryMat, 0, 0.08, -thighD * 0.52));
+
+    // Shin
+    const shinW = spec.legsStyle === 2 ? 0.96 : spec.legsStyle === 1 ? 0.54 : 0.72;
+    const shinD = spec.legsStyle === 2 ? 1.05 : 0.8;
+    const shin = box(shinW, 1.38, shinD, secondaryMat, 0, -0.76, 0.04);
+    knee.add(shin);
+    // Calf vernier thruster
+    knee.add(box(0.36, 0.46, 0.36, frameMat, 0, -0.64, shinD * 0.58));
+
+    // Ankle pivot
+    const ankle = new THREE.Group();
+    ankle.position.set(0, -1.5, 0.04);
+    knee.add(ankle);
+
+    ankle.add(box(0.42, 0.3, 0.44, frameMat, 0, 0, 0));
+    const footW = spec.legsStyle === 2 ? 1.04 : 0.74;
+    const footL = spec.legsStyle === 2 ? 1.52 : 1.32;
+    ankle.add(box(footW, 0.36, footL, frameMat, 0, -0.22, -0.22));
+    ankle.add(box(footW * 0.86, 0.22, footL * 0.55, primaryMat, 0, -0.08, -0.35));
+
+    return { hip, knee, ankle };
   };
-  body.add(buildLeg(-1), buildLeg(1));
 
-  // --- WINGS / BACKPACK THRUSTERS ---
+  const leftLeg = buildArticulatedLeg(-1);
+  const rightLeg = buildArticulatedLeg(1);
+
+  // --- ARTICULATED WINGS / BACKPACK THRUSTERS ---
   const wings = new THREE.Group();
-  wings.position.set(0, 0.55, 0.85);
-  body.add(wings);
+  wings.position.set(0, 1.24, 0.82);
+  torso.add(wings);
 
-  // Core backpack
-  wings.add(box(1.5, 1.3, 0.82, frameMat, 0, 0, 0.1));
+  wings.add(box(1.45, 1.24, 0.78, frameMat, 0, 0, 0.08));
+
+  const leftWingPivot = new THREE.Group();
+  leftWingPivot.position.set(-0.68, 0.15, 0.22);
+  const rightWingPivot = new THREE.Group();
+  rightWingPivot.position.set(0.68, 0.15, 0.22);
+  wings.add(leftWingPivot, rightWingPivot);
 
   const thrusterFlames: THREE.Mesh[] = [];
-  const addThruster = (x: number, y: number, z: number, scale = 1) => {
-    wings.add(box(0.46 * scale, 0.46 * scale, 0.55 * scale, frameMat, x, y, z));
-    const flame = new THREE.Mesh(
-      new THREE.ConeGeometry(0.24 * scale, 1.45 * scale, 4),
-      glowMat
-    );
+  const addThruster = (parent: THREE.Object3D, x: number, y: number, z: number, scale = 1) => {
+    parent.add(box(0.44 * scale, 0.44 * scale, 0.52 * scale, frameMat, x, y, z));
+    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.24 * scale, 1.45 * scale, 4), glowMat);
     flame.rotation.x = Math.PI * 0.5;
     flame.position.set(x, y, z + 0.85 * scale);
-    wings.add(flame);
+    parent.add(flame);
     thrusterFlames.push(flame);
   };
 
   if (spec.wingsStyle === 1) {
-    // SERAPH-6: 6 luminous binders
-    for (const side of [-1, 1]) {
+    // SERAPH-6: 6 luminous articulated binders
+    const attachBinders = (pivot: THREE.Group, side: -1 | 1) => {
       const angles = [0.55, 0.12, -0.32];
       angles.forEach((ang, idx) => {
         const binder = new THREE.Group();
-        binder.position.set(side * 0.8, 0.35 - idx * 0.35, 0.25);
+        binder.position.set(0, 0.2 - idx * 0.34, 0.08);
         binder.rotation.z = side * ang;
-        binder.rotation.y = side * -0.25;
-        binder.add(box(2.7 - idx * 0.35, 0.24, 0.55, primaryMat, side * (1.35 - idx * 0.15), 0, 0));
-        binder.add(box(2.5 - idx * 0.35, 0.12, 0.22, glowMat, side * (1.35 - idx * 0.15), -0.16, 0.18));
-        wings.add(binder);
+        binder.rotation.y = side * -0.22;
+        binder.add(box(2.7 - idx * 0.35, 0.22, 0.54, primaryMat, side * (1.35 - idx * 0.15), 0, 0));
+        binder.add(box(2.5 - idx * 0.35, 0.12, 0.22, glowMat, side * (1.35 - idx * 0.15), -0.15, 0.18));
+        pivot.add(binder);
       });
-    }
-    addThruster(-0.48, -0.15, 0.45, 1.05);
-    addThruster(0.48, -0.15, 0.45, 1.05);
+    };
+    attachBinders(leftWingPivot, -1);
+    attachBinders(rightWingPivot, 1);
+    addThruster(wings, -0.46, -0.15, 0.45, 1.05);
+    addThruster(wings, 0.46, -0.15, 0.45, 1.05);
   } else if (spec.wingsStyle === 2) {
     // JET-CLUSTER: 4 heavy thruster pods
-    wings.add(box(2.6, 0.85, 0.85, secondaryMat, 0, 0.2, 0.2));
-    addThruster(-0.95, 0.35, 0.55, 1.05);
-    addThruster(0.95, 0.35, 0.55, 1.05);
-    addThruster(-0.55, -0.35, 0.5, 1.15);
-    addThruster(0.55, -0.35, 0.5, 1.15);
+    leftWingPivot.add(box(1.15, 0.82, 0.82, secondaryMat, -0.42, 0.05, 0.12));
+    rightWingPivot.add(box(1.15, 0.82, 0.82, secondaryMat, 0.42, 0.05, 0.12));
+    addThruster(leftWingPivot, -0.5, 0.22, 0.45, 1.05);
+    addThruster(rightWingPivot, 0.5, 0.22, 0.45, 1.05);
+    addThruster(wings, -0.52, -0.35, 0.5, 1.15);
+    addThruster(wings, 0.52, -0.35, 0.5, 1.15);
   } else if (spec.wingsStyle === 3) {
     // ORBIT-HALO: segmented orbital ring
     const ringSegs = 8;
-    const radius = 2.35;
+    const radius = 2.3;
     for (let i = 0; i < ringSegs; i++) {
       const a = (i / ringSegs) * Math.PI * 2;
-      const seg = box(0.9, 0.3, 0.35, i % 2 === 0 ? primaryMat : secondaryMat, Math.cos(a) * radius, Math.sin(a) * radius + 0.3, 0.45);
+      const seg = box(
+        0.88,
+        0.28,
+        0.34,
+        i % 2 === 0 ? primaryMat : secondaryMat,
+        Math.cos(a) * radius,
+        Math.sin(a) * radius + 0.2,
+        0.42
+      );
       seg.rotation.z = a + Math.PI * 0.5;
       wings.add(seg);
-      const glow = box(0.75, 0.14, 0.4, glowMat, Math.cos(a) * (radius - 0.18), Math.sin(a) * (radius - 0.18) + 0.3, 0.45);
+      const glow = box(
+        0.72,
+        0.14,
+        0.38,
+        glowMat,
+        Math.cos(a) * (radius - 0.18),
+        Math.sin(a) * (radius - 0.18) + 0.2,
+        0.42
+      );
       glow.rotation.z = a + Math.PI * 0.5;
       wings.add(glow);
     }
-    addThruster(-0.45, -0.1, 0.45, 1.1);
-    addThruster(0.45, -0.1, 0.45, 1.1);
+    addThruster(wings, -0.45, -0.1, 0.45, 1.1);
+    addThruster(wings, 0.45, -0.1, 0.45, 1.1);
   } else {
-    // TWIN-DELTA: sleek swept fighter wings
-    for (const side of [-1, 1]) {
-      const wMain = box(2.8, 0.22, 1.25, primaryMat, side * 1.9, 0.28, 0.35);
+    // TWIN-DELTA: articulated swept fighter wings
+    const attachDelta = (pivot: THREE.Group, side: -1 | 1) => {
+      const wMain = box(2.8, 0.22, 1.24, primaryMat, side * 1.38, 0.15, 0.18);
       wMain.rotation.z = side * 0.22;
-      wMain.rotation.y = side * -0.3;
-      const wTrim = box(2.4, 0.16, 0.3, secondaryMat, side * 1.9, 0.34, -0.1);
+      wMain.rotation.y = side * -0.28;
+      const wTrim = box(2.4, 0.16, 0.3, secondaryMat, side * 1.38, 0.21, -0.26);
       wTrim.rotation.z = side * 0.22;
-      wTrim.rotation.y = side * -0.3;
-      const wSub = box(1.4, 0.18, 0.72, secondaryMat, side * 1.2, -0.45, 0.3);
+      wTrim.rotation.y = side * -0.28;
+      const wSub = box(1.35, 0.18, 0.7, secondaryMat, side * 0.72, -0.56, 0.15);
       wSub.rotation.z = side * -0.3;
-      wings.add(wMain, wTrim, wSub);
-    }
-    addThruster(-0.48, -0.15, 0.45, 1.0);
-    addThruster(0.48, -0.15, 0.45, 1.0);
+      pivot.add(wMain, wTrim, wSub);
+    };
+    attachDelta(leftWingPivot, -1);
+    attachDelta(rightWingPivot, 1);
+    addThruster(wings, -0.46, -0.15, 0.45, 1.0);
+    addThruster(wings, 0.46, -0.15, 0.45, 1.0);
   }
 
   return {
     root,
     body,
+    torso,
+    head,
     rightArm,
     leftArm,
+    leftLeg,
+    rightLeg,
     wings,
+    leftWingPivot,
+    rightWingPivot,
     thrusterFlames,
     meleeBlade,
     muzzlePoint,
     missilePointL,
     missilePointR,
+    animPhase: 0,
   };
+}
+
+/**
+ * Procedurally animates all articulated joints of a MechRig based on walking,
+ * hovering, high-speed boosting, strafing, weapon recoil, and melee slash state!
+ */
+export function animateMechRig(rig: MechRig, p: MechAnimParams, dt: number): void {
+  const s = Math.min(1, dt * 13);
+  const t = p.timeSec;
+
+  // 1. HANGAR SHOWCASE ALIVE IDLE
+  if (p.mode === 'hangar') {
+    const breath = Math.sin(t * 2.1);
+    rig.body.position.y = lerp(rig.body.position.y, 0.04 * breath, s);
+    rig.body.rotation.x = lerp(rig.body.rotation.x, 0.02, s);
+    rig.body.rotation.z = lerp(rig.body.rotation.z, 0, s);
+
+    rig.torso.rotation.x = lerp(rig.torso.rotation.x, 0.03 + breath * 0.025, s);
+    rig.torso.rotation.y = lerp(rig.torso.rotation.y, Math.sin(t * 0.65) * 0.06, s);
+    rig.head.rotation.y = lerp(rig.head.rotation.y, Math.sin(t * 0.85) * 0.22, s);
+    rig.head.rotation.x = lerp(rig.head.rotation.x, -0.04, s);
+
+    // Athletic hero stance (knees slightly bent, feet planted wide)
+    rig.leftLeg.hip.rotation.set(lerp(rig.leftLeg.hip.rotation.x, 0.08, s), 0, lerp(rig.leftLeg.hip.rotation.z, -0.07, s));
+    rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, -0.16, s);
+    rig.leftLeg.ankle.rotation.x = lerp(rig.leftLeg.ankle.rotation.x, 0.08, s);
+
+    rig.rightLeg.hip.rotation.set(lerp(rig.rightLeg.hip.rotation.x, -0.06, s), 0, lerp(rig.rightLeg.hip.rotation.z, 0.07, s));
+    rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, -0.12, s);
+    rig.rightLeg.ankle.rotation.x = lerp(rig.rightLeg.ankle.rotation.x, 0.14, s);
+
+    // Arms poised ready with slight sway
+    rig.rightArm.shoulder.rotation.set(lerp(rig.rightArm.shoulder.rotation.x, 0.32, s), 0, lerp(rig.rightArm.shoulder.rotation.z, 0.08, s));
+    rig.rightArm.elbow.rotation.x = lerp(rig.rightArm.elbow.rotation.x, 0.55 + breath * 0.04, s);
+
+    rig.leftArm.shoulder.rotation.set(lerp(rig.leftArm.shoulder.rotation.x, 0.12, s), 0, lerp(rig.leftArm.shoulder.rotation.z, -0.1, s));
+    rig.leftArm.elbow.rotation.x = lerp(rig.leftArm.elbow.rotation.x, 0.35 - breath * 0.04, s);
+
+    rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, 0.12 + breath * 0.04, s);
+    rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, -0.12 - breath * 0.04, s);
+
+    for (const flame of rig.thrusterFlames) {
+      flame.scale.set(0.55, 0.45 + Math.sin(t * 20) * 0.12, 0.55);
+    }
+    return;
+  }
+
+  // 2. TITLE SCREEN HEROIC CLOUD-DIVE HOVER
+  if (p.mode === 'title') {
+    const hover = Math.sin(t * 2.0);
+    rig.body.position.y = hover * 0.35;
+    rig.body.rotation.x = -0.18;
+    rig.body.rotation.z = Math.sin(t * 0.9) * 0.1;
+    rig.torso.rotation.x = -0.06;
+    rig.torso.rotation.y = Math.sin(t * 0.7) * 0.08;
+    rig.head.rotation.y = Math.sin(t * 0.9) * 0.18;
+
+    // Asymmetric anime/Armored Core floating legs
+    rig.leftLeg.hip.rotation.set(0.45 + hover * 0.06, 0, -0.08);
+    rig.leftLeg.knee.rotation.x = -0.88 - hover * 0.05;
+    rig.leftLeg.ankle.rotation.x = -0.35;
+
+    rig.rightLeg.hip.rotation.set(-0.22 + hover * 0.04, 0, 0.08);
+    rig.rightLeg.knee.rotation.x = -0.36;
+    rig.rightLeg.ankle.rotation.x = -0.4;
+
+    rig.rightArm.shoulder.rotation.set(0.58, 0, 0.12);
+    rig.rightArm.elbow.rotation.x = 0.65;
+    rig.leftArm.shoulder.rotation.set(-0.2, 0, -0.22);
+    rig.leftArm.elbow.rotation.x = 0.5;
+
+    rig.leftWingPivot.rotation.y = -0.15 + Math.sin(t * 2.2) * 0.08;
+    rig.rightWingPivot.rotation.y = 0.15 - Math.sin(t * 2.2) * 0.08;
+
+    for (const flame of rig.thrusterFlames) {
+      const pulse = 1.15 + Math.sin(t * 28) * 0.3;
+      flame.scale.set(1.0, pulse * 1.45, 1.0);
+    }
+    return;
+  }
+
+  // 3. ACTIVE COMBAT: WALK CYCLE vs AERIAL HOVER vs HIGH-SPEED BOOST
+  const horizInput = Math.hypot(p.moveLocalX, p.moveLocalZ);
+  const isWalking = p.grounded && !p.boosting && !p.quickBoosting && horizInput > 0.08;
+
+  if (isWalking) {
+    // Crisp bipedal mecha walk/run stride cycle!
+    rig.animPhase += dt * (7.5 + p.speedRatio * 5.0);
+    const ph = rig.animPhase;
+    const sinL = Math.sin(ph);
+    const sinR = Math.sin(ph + Math.PI);
+    const liftL = Math.max(0, Math.cos(ph));
+    const liftR = Math.max(0, Math.cos(ph + Math.PI));
+
+    rig.body.position.y = lerp(rig.body.position.y, Math.abs(Math.sin(ph)) * 0.32, s);
+    rig.body.rotation.x = lerp(rig.body.rotation.x, -p.moveLocalZ * 0.16, s);
+    rig.body.rotation.z = lerp(rig.body.rotation.z, -p.moveLocalX * 0.18 + Math.sin(ph) * 0.04, s);
+
+    rig.torso.rotation.y = lerp(rig.torso.rotation.y, -sinL * 0.14, s);
+    rig.torso.rotation.x = lerp(rig.torso.rotation.x, -0.08, s);
+
+    // Left Leg stride
+    rig.leftLeg.hip.rotation.x = lerp(rig.leftLeg.hip.rotation.x, sinL * 0.65, s);
+    rig.leftLeg.hip.rotation.z = lerp(rig.leftLeg.hip.rotation.z, -0.05, s);
+    rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, -0.15 - liftL * 0.85, s);
+    rig.leftLeg.ankle.rotation.x = lerp(rig.leftLeg.ankle.rotation.x, -sinL * 0.25 + liftL * 0.35, s);
+
+    // Right Leg stride
+    rig.rightLeg.hip.rotation.x = lerp(rig.rightLeg.hip.rotation.x, sinR * 0.65, s);
+    rig.rightLeg.hip.rotation.z = lerp(rig.rightLeg.hip.rotation.z, 0.05, s);
+    rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, -0.15 - liftR * 0.85, s);
+    rig.rightLeg.ankle.rotation.x = lerp(rig.rightLeg.ankle.rotation.x, -sinR * 0.25 + liftR * 0.35, s);
+
+    // Wings tuck neatly while walking
+    rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, 0.24, s);
+    rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, -0.24, s);
+  } else if (p.boosting || p.quickBoosting || p.speedRatio > 0.65) {
+    // High-Speed Aerial Jet-Boost & Quick-Boost Flight Posture!
+    const bank = -p.moveLocalX * (p.quickBoosting ? 0.52 : 0.34);
+    const leanFwd = p.quickBoosting ? -0.52 : -0.34 - Math.max(0, p.moveLocalZ) * 0.16;
+
+    rig.body.position.y = lerp(rig.body.position.y, Math.sin(t * 8) * 0.08, s);
+    rig.body.rotation.x = lerp(rig.body.rotation.x, leanFwd + p.pitchRad * 0.35, s);
+    rig.body.rotation.z = lerp(rig.body.rotation.z, bank, s);
+    rig.torso.rotation.x = lerp(rig.torso.rotation.x, -0.14, s);
+    rig.torso.rotation.y = lerp(rig.torso.rotation.y, -p.moveLocalX * 0.18, s);
+
+    // Legs sweep aerodynamically backward with dynamic asymmetric bend
+    const strafeBendL = p.moveLocalX < -0.1 ? 0.45 : -0.42;
+    const strafeBendR = p.moveLocalX > 0.1 ? 0.45 : -0.52;
+
+    rig.leftLeg.hip.rotation.x = lerp(rig.leftLeg.hip.rotation.x, strafeBendL, s);
+    rig.leftLeg.hip.rotation.z = lerp(rig.leftLeg.hip.rotation.z, -0.12, s);
+    rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, p.quickBoosting ? -0.95 : -0.58, s);
+    rig.leftLeg.ankle.rotation.x = lerp(rig.leftLeg.ankle.rotation.x, -0.55, s);
+
+    rig.rightLeg.hip.rotation.x = lerp(rig.rightLeg.hip.rotation.x, strafeBendR, s);
+    rig.rightLeg.hip.rotation.z = lerp(rig.rightLeg.hip.rotation.z, 0.12, s);
+    rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, p.quickBoosting ? -0.68 : -0.78, s);
+    rig.rightLeg.ankle.rotation.x = lerp(rig.rightLeg.ankle.rotation.x, -0.55, s);
+
+    // Wings flare wide open under high thrust!
+    const flare = p.quickBoosting ? -0.38 : -0.22;
+    rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, flare, s);
+    rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, -flare, s);
+  } else {
+    // Grounded idle OR Mid-Air Hover Posture
+    const bob = p.grounded ? Math.sin(t * 2.2) * 0.04 : Math.sin(t * 3.1) * 0.2;
+    rig.body.position.y = lerp(rig.body.position.y, bob, s);
+    rig.body.rotation.x = lerp(rig.body.rotation.x, -p.moveLocalZ * 0.22 + p.pitchRad * 0.25, s);
+    rig.body.rotation.z = lerp(rig.body.rotation.z, -p.moveLocalX * 0.24, s);
+    rig.torso.rotation.x = lerp(rig.torso.rotation.x, -0.04, s);
+    rig.torso.rotation.y = lerp(rig.torso.rotation.y, -p.moveLocalX * 0.1, s);
+
+    if (p.grounded) {
+      // Planted ready stance on carrier deck/rooftop
+      rig.leftLeg.hip.rotation.set(lerp(rig.leftLeg.hip.rotation.x, 0.08, s), 0, lerp(rig.leftLeg.hip.rotation.z, -0.08, s));
+      rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, -0.18, s);
+      rig.leftLeg.ankle.rotation.x = lerp(rig.leftLeg.ankle.rotation.x, 0.1, s);
+
+      rig.rightLeg.hip.rotation.set(lerp(rig.rightLeg.hip.rotation.x, -0.06, s), 0, lerp(rig.rightLeg.hip.rotation.z, 0.08, s));
+      rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, -0.14, s);
+      rig.rightLeg.ankle.rotation.x = lerp(rig.rightLeg.ankle.rotation.x, 0.12, s);
+    } else {
+      // Heroic mid-air hover stance (one knee raised, one trailing)
+      const hoverSwing = Math.sin(t * 2.5) * 0.08;
+      rig.leftLeg.hip.rotation.set(lerp(rig.leftLeg.hip.rotation.x, 0.42 + hoverSwing, s), 0, lerp(rig.leftLeg.hip.rotation.z, -0.08, s));
+      rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, -0.82 - hoverSwing, s);
+      rig.leftLeg.ankle.rotation.x = lerp(rig.leftLeg.ankle.rotation.x, -0.35, s);
+
+      rig.rightLeg.hip.rotation.set(lerp(rig.rightLeg.hip.rotation.x, -0.18 - hoverSwing * 0.6, s), 0, lerp(rig.rightLeg.hip.rotation.z, 0.08, s));
+      rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, -0.34, s);
+      rig.rightLeg.ankle.rotation.x = lerp(rig.rightLeg.ankle.rotation.x, -0.38, s);
+    }
+
+    rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, 0.05, s);
+    rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, -0.05, s);
+  }
+
+  // Head tracks vertical aim slightly
+  rig.head.rotation.x = lerp(rig.head.rotation.x, p.pitchRad * 0.35, s);
+  rig.head.rotation.y = lerp(rig.head.rotation.y, -p.moveLocalX * 0.15, s);
+
+  // Right Arm: Aim primary weapon forward + crisp recoil kick!
+  const aimPitch = 0.72 + p.pitchRad * 0.65 - p.recoil * 0.36;
+  const walkSwingR = isWalking ? Math.sin(rig.animPhase + Math.PI) * 0.12 : 0;
+  rig.rightArm.shoulder.rotation.x = lerp(rig.rightArm.shoulder.rotation.x, aimPitch + walkSwingR, s * 1.4);
+  rig.rightArm.shoulder.rotation.z = lerp(rig.rightArm.shoulder.rotation.z, 0.14, s);
+  rig.rightArm.elbow.rotation.x = lerp(rig.rightArm.elbow.rotation.x, 0.62 + p.recoil * 0.48, s * 1.6);
+
+  // Left Arm: Full sweeping diagonal Melee Dash-Slash OR counterbalance/shield pose!
+  rig.meleeBlade.visible = p.meleeTimer > 0;
+  if (p.meleeTimer > 0) {
+    const slashProg = 1 - p.meleeTimer / 0.28;
+    // Windup -> diagonal slash across chest -> follow-through
+    rig.torso.rotation.y = -0.65 + slashProg * 1.35;
+    rig.leftArm.shoulder.rotation.x = 1.65 - slashProg * 2.1;
+    rig.leftArm.shoulder.rotation.y = -0.95 + slashProg * 2.2;
+    rig.leftArm.shoulder.rotation.z = -0.55 + slashProg * 0.35;
+    rig.leftArm.elbow.rotation.x = 0.25 + Math.sin(slashProg * Math.PI) * 0.45;
+  } else {
+    const walkSwingL = isWalking ? Math.sin(rig.animPhase) * 0.42 : 0;
+    const boostArmL = p.boosting || p.quickBoosting ? -0.35 : 0.22;
+    rig.leftArm.shoulder.rotation.x = lerp(rig.leftArm.shoulder.rotation.x, boostArmL + walkSwingL, s);
+    rig.leftArm.shoulder.rotation.y = lerp(rig.leftArm.shoulder.rotation.y, 0, s);
+    rig.leftArm.shoulder.rotation.z = lerp(rig.leftArm.shoulder.rotation.z, p.boosting ? -0.34 : -0.16, s);
+    rig.leftArm.elbow.rotation.x = lerp(rig.leftArm.elbow.rotation.x, isWalking ? 0.55 : 0.48, s);
+  }
+
+  // Thruster flames scale smoothly
+  const flameScale = p.quickBoosting
+    ? 2.85
+    : p.boosting
+      ? 1.9
+      : p.grounded && !p.boosting
+        ? 0.22
+        : 0.78 + Math.sin(t * 26) * 0.15;
+  const flameW = p.boosting || p.quickBoosting ? 1.2 : 0.85;
+  for (const flame of rig.thrusterFlames) {
+    flame.scale.set(flameW, flameScale, flameW);
+  }
 }
 
 /**
@@ -377,10 +716,8 @@ export function buildEnemyMesh(type: EnemyArchetype, customColors?: MechColors):
     g.add(box(9.8, 1.2, 6.2, sMat, 0, 0.3, 1.2));
     g.add(box(2.6, 1.8, 3.4, fMat, 0, 2.3, -1.5));
     g.add(box(2.2, 0.55, 0.4, eMat, 0, 2.5, -3.25));
-    // Twin missile batteries
     g.add(box(1.8, 1.5, 2.8, sMat, -4.2, 1.4, -0.6));
     g.add(box(1.8, 1.5, 2.8, sMat, 4.2, 1.4, -0.6));
-    // Rear glowing engines
     g.add(box(1.6, 1.4, 0.6, eMat, -2.0, 0, 6.4));
     g.add(box(1.6, 1.4, 0.6, eMat, 2.0, 0, 6.4));
   } else if (type === 'turret') {
@@ -390,11 +727,9 @@ export function buildEnemyMesh(type: EnemyArchetype, customColors?: MechColors):
     g.add(box(1.1, 1.1, 5.2, sMat, 1.3, 3.2, -3.5));
     g.add(box(2.2, 1.0, 0.5, eMat, 0, 3.2, -2.25));
   } else if (type === 'boss_archon') {
-    // Colossal OMEGA ARCHON // ZERO-WING aerial dreadnought-mecha
     g.add(box(5.6, 6.4, 4.2, pMat, 0, 0, 0));
     g.add(box(3.4, 2.4, 3.0, sMat, 0, 4.4, -0.4));
-    g.add(box(2.4, 0.8, 0.6, eMat, 0, 4.5, -1.95)); // crimson visor
-    // Massive halo + 6 serrated mega-wings
+    g.add(box(2.4, 0.8, 0.6, eMat, 0, 4.5, -1.95));
     for (const side of [-1, 1]) {
       for (let i = 0; i < 3; i++) {
         const w = box(10.5 - i * 1.5, 0.75, 2.2, i === 1 ? sMat : pMat, side * (7.2 - i * 0.6), 3.6 - i * 2.3, 1.8);
@@ -406,12 +741,10 @@ export function buildEnemyMesh(type: EnemyArchetype, customColors?: MechColors):
         strip.rotation.y = side * -0.25;
         g.add(strip);
       }
-      // Heavy weapon arms
       g.add(box(2.6, 5.2, 2.8, fMat, side * 4.4, -0.6, -1.2));
       g.add(box(1.4, 1.6, 6.2, sMat, side * 4.4, -2.0, -4.6));
       g.add(box(0.8, 0.8, 1.2, eMat, side * 4.4, -2.0, -7.8));
     }
-    // Lower thruster skirt
     g.add(box(4.8, 4.2, 3.4, fMat, 0, -5.2, 0.3));
     g.add(box(3.2, 1.6, 1.2, eMat, 0, -6.5, 1.9));
   }
@@ -440,24 +773,90 @@ export function buildEscortCarrier(): THREE.Group {
 }
 
 /**
- * Builds a floating glowing pixel Relay Beacon for Recon missions.
+ * Builds the colossal friendly Sky-Carrier base "AEGIS-7" for Open World Free Roam!
+ * Players can land and walk directly on its illuminated flight deck to repair & dock.
  */
-export function buildRelayBeacon(): THREE.Group {
+export function buildAegisCarrierBase(): THREE.Group {
+  const g = new THREE.Group();
+  const deckMat = makeMat(getArmorPixelTexture('#2e3c4c', '#ff9d2e'));
+  const hullMat = makeMat(getArmorPixelTexture('#8b9db0', '#2b5269'));
+  const frameMat = makeMat(getFramePixelTexture('#1c2530'));
+  const cyanMat = makeGlowMat('#3ef0d0');
+  const amberMat = makeGlowMat('#ff9d2e');
+
+  // Wide walkable flat flight deck (surface at local y = 0)
+  g.add(box(42, 4, 86, deckMat, 0, -2, 0));
+  // Armored lower hull & keel
+  g.add(box(34, 12, 74, hullMat, 0, -10, 2));
+  g.add(box(20, 6, 56, frameMat, 0, -19, 4));
+
+  // Runway guiding strips on deck
+  g.add(box(1.4, 0.3, 68, amberMat, -16, 0.15, 0));
+  g.add(box(1.4, 0.3, 68, amberMat, 16, 0.15, 0));
+  g.add(box(14, 0.3, 14, cyanMat, 0, 0.15, 0)); // center repair/hangar pad
+
+  // Starboard command bridge island
+  g.add(box(10, 16, 22, hullMat, 18, 8, 12));
+  g.add(box(7, 3, 12, cyanMat, 16, 13, 8));
+  g.add(box(1.6, 12, 1.6, frameMat, 18, 22, 14));
+  g.add(box(2.4, 2.4, 2.4, amberMat, 18, 28, 14));
+
+  // Huge rear anti-grav turbines
+  for (const sx of [-13, 13]) {
+    g.add(box(9, 8, 14, frameMat, sx, -8, 42));
+    g.add(box(6.5, 5.5, 1.5, cyanMat, sx, -8, 49.5));
+  }
+
+  return g;
+}
+
+/**
+ * Builds a floating glowing pixel Relay Beacon / Sector Outpost Tower.
+ */
+export function buildRelayBeacon(captured = false): THREE.Group {
   const g = new THREE.Group();
   const frameMat = makeMat(getFramePixelTexture('#2c3847'));
-  const trimMat = makeMat(getArmorPixelTexture('#ff9d2e', '#ffffff'));
-  const glowMat = makeGlowMat('#3ef0d0');
+  const trimMat = makeMat(getArmorPixelTexture(captured ? '#3ef0d0' : '#ff9d2e', '#ffffff'));
+  const glowColor = captured ? '#3ef0d0' : '#ff4757';
+  const glowMat = makeGlowMat(glowColor);
 
-  g.add(box(2.8, 8.5, 2.8, frameMat, 0, 0, 0));
-  g.add(box(5.6, 1.2, 5.6, trimMat, 0, 2.2, 0));
-  g.add(box(5.6, 1.2, 5.6, trimMat, 0, -2.2, 0));
-  g.add(box(2.2, 2.2, 2.2, glowMat, 0, 5.5, 0));
-  // Tall vertical signal beam
+  g.add(box(3.2, 9.5, 3.2, frameMat, 0, 0, 0));
+  g.add(box(6.4, 1.4, 6.4, trimMat, 0, 2.6, 0));
+  g.add(box(6.4, 1.4, 6.4, trimMat, 0, -2.2, 0));
+  const core = box(2.6, 2.6, 2.6, glowMat, 0, 6.2, 0);
+  core.name = 'beacon_core';
+  g.add(core);
+
   const beam = new THREE.Mesh(
-    new THREE.BoxGeometry(0.65, 58, 0.65),
-    new THREE.MeshBasicMaterial({ color: 0x3ef0d0, transparent: true, opacity: 0.45 })
+    new THREE.BoxGeometry(0.8, 72, 0.8),
+    new THREE.MeshBasicMaterial({ color: glowColor, transparent: true, opacity: 0.42 })
   );
-  beam.position.set(0, 34, 0);
+  beam.name = 'beacon_beam';
+  beam.position.set(0, 42, 0);
+  g.add(beam);
+  return g;
+}
+
+/**
+ * Builds a glowing golden pixel Salvage Crate for Open World exploration.
+ */
+export function buildSalvageCrate(): THREE.Group {
+  const g = new THREE.Group();
+  const crateMat = makeMat(getArmorPixelTexture('#e3b341', '#ffffff'));
+  const trimMat = makeMat(getFramePixelTexture('#2a241b'));
+  const glowMat = makeGlowMat('#ffd23f');
+
+  g.add(box(3.2, 3.2, 3.2, crateMat, 0, 0, 0));
+  g.add(box(3.6, 0.7, 3.6, trimMat, 0, 0, 0));
+  g.add(box(0.7, 3.6, 3.6, trimMat, 0, 0, 0));
+  g.add(box(1.4, 1.4, 3.4, glowMat, 0, 0, 0));
+
+  // Vertical golden loot pillar so players can spot crates from afar
+  const beam = new THREE.Mesh(
+    new THREE.BoxGeometry(0.45, 38, 0.45),
+    new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.35 })
+  );
+  beam.position.set(0, 20, 0);
   g.add(beam);
   return g;
 }
