@@ -1,0 +1,105 @@
+import { BilingualText, Language } from './types';
+
+const DICT: Record<string, BilingualText> = {
+  gameTitle: { th: 'ROBOREALM', en: 'ROBOREALM' },
+  gameSubtitle: { th: 'CLOUDLINE PROTOCOL // โปรโตคอลเส้นขอบเมฆ', en: 'CLOUDLINE PROTOCOL // PIXEL MECHA ACTION' },
+  startSortie: { th: 'ออกปฏิบัติการ', en: 'SORTIE' },
+  hangar: { th: 'โรงเก็บ & แต่งหุ่น', en: 'HANGAR & TUNE' },
+  arena: { th: 'อารีน่า 1v1', en: 'ARENA 1v1' },
+  campaign: { th: 'โหมดเนื้อเรื่อง', en: 'CAMPAIGN' },
+  settings: { th: 'ตั้งค่า', en: 'SETTINGS' },
+  back: { th: 'ย้อนกลับ', en: 'BACK' },
+  launch: { th: 'ปล่อยตัวหุ่น!', en: 'LAUNCH UNIT' },
+  resume: { th: 'เล่นต่อ', en: 'RESUME' },
+  retry: { th: 'เล่นด่านนี้อีกครั้ง', en: 'RETRY MISSION' },
+  abort: { th: 'ถอนตัวกลับโรงเก็บ', en: 'ABORT TO HANGAR' },
+  continue: { th: 'ดำเนินการต่อ', en: 'CONTINUE' },
+  credits: { th: 'เครดิต', en: 'CR' },
+  partsTab: { th: 'ชิ้นส่วน', en: 'PARTS' },
+  weaponsTab: { th: 'อาวุธ', en: 'WEAPONS' },
+  tuneTab: { th: 'ระบบ TUNE', en: 'TUNE' },
+  paintTab: { th: 'ทำสี', en: 'PAINT' },
+  equipped: { th: 'ติดตั้งแล้ว', en: 'EQUIPPED' },
+  owned: { th: 'มีแล้ว', en: 'OWNED' },
+  buy: { th: 'ซื้อ', en: 'BUY' },
+  equip: { th: 'ติดตั้ง', en: 'EQUIP' },
+  tuneBudget: { th: 'แต้ม TUNE คงเหลือ', en: 'TUNE OUTPUT LEFT' },
+  tuneHint: {
+    th: 'ชิ้นส่วนเปลี่ยนรูปลักษณ์และโบนัสเล็กน้อย ส่วนพลังหลักของหุ่นกำหนดได้อิสระผ่านระบบ TUNE',
+    en: 'Parts customize silhouette with minor quirks; core combat performance is driven by TUNE allocation.',
+  },
+  statAp: { th: 'ความทนทาน (AP)', en: 'DURABILITY (AP)' },
+  statMobility: { th: 'ความเร็ว & คล่องตัว', en: 'MOBILITY' },
+  statThruster: { th: 'บูสเตอร์ & EN', en: 'THRUSTER / EN' },
+  statFirepower: { th: 'พลังอาวุธปืน/ดาบ', en: 'FIREPOWER' },
+  statFcs: { th: 'เรดาร์ & มิสไซล์', en: 'FCS / MISSILE' },
+  colorPrimary: { th: 'สีเกราะหลัก', en: 'PRIMARY ARMOR' },
+  colorSecondary: { th: 'สีเกราะรอง', en: 'SECONDARY TRIM' },
+  colorFrame: { th: 'สีโครงใน', en: 'INNER FRAME' },
+  colorEnergy: { th: 'สีพลังงาน/ไวเซอร์', en: 'ENERGY / VISOR' },
+  presets: { th: 'โทนสีสำเร็จรูป', en: 'LIVERY PRESETS' },
+  resetTune: { th: 'รีเซ็ตแต้ม', en: 'RESET TUNE' },
+  balancedTune: { th: 'สมดุล', en: 'BALANCED' },
+  briefingTitle: { th: 'สรุปภารกิจ', en: 'MISSION BRIEFING' },
+  objective: { th: 'เป้าหมาย', en: 'OBJECTIVE' },
+  reward: { th: 'รางวัล', en: 'REWARD' },
+  victory: { th: 'ภารกิจสำเร็จ', en: 'MISSION ACCOMPLISHED' },
+  defeat: { th: 'หุ่นเสียหายหนัก', en: 'UNIT DISABLED' },
+  clearTime: { th: 'เวลาที่ใช้', en: 'CLEAR TIME' },
+  apRemaining: { th: 'เกราะคงเหลือ', en: 'AP REMAINING' },
+  enemiesDown: { th: 'เป้าหมายที่ทำลาย', en: 'TARGETS DESTROYED' },
+  rank: { th: 'ระดับคะแนน', en: 'EVALUATION' },
+  unlockedPart: { th: 'ปลดล็อกชิ้นส่วนใหม่', en: 'NEW PART UNLOCKED' },
+  paused: { th: 'หยุดชั่วคราว', en: 'SYSTEM PAUSED' },
+  pixelDensity: { th: 'ความละเอียดพิกเซล', en: 'PIXEL RESOLUTION' },
+  scanlines: { th: 'เส้นสแกน CRT', en: 'CRT SCANLINES' },
+  touchUi: { th: 'ปุ่มสัมผัสมือถือ', en: 'MOBILE TOUCH PAD' },
+  invertY: { th: 'กลับแกน Y', en: 'INVERT Y-AXIS' },
+  language: { th: 'ภาษา / LANG', en: 'LANGUAGE' },
+  bgmVol: { th: 'เสียงดนตรี BGM', en: 'BGM VOLUME' },
+  sfxVol: { th: 'เสียงเอฟเฟกต์ SFX', en: 'SFX VOLUME' },
+  controlsHelp: {
+    th: 'PC: WASD บิน | Space/Ctrl ขึ้น-ลง | Shift บูส | C แดชหลบ | คลิกซ้าย ยิง | คลิกขวา/E ค้างล็อกมิสไซล์ | Q/F ดาบพุ่งฟัน | V สลับมุมมองห้องนักบิน',
+    en: 'PC: WASD Move | Space/Ctrl Up-Down | Shift Boost | C Quick-Boost | LMB Fire | Hold RMB/E Multi-Lock Missiles | Q/F Dash Blade | V Cockpit View',
+  },
+  mobileHelp: {
+    th: 'มือถือ: จอยซ้ายควบคุมทิศทาง | ลากนิ้วด้านขวาเพื่อหันกล้อง | กดปุ่ม FIRE / MISSILE (กดค้างล็อกหลายเป้า) / DASH / BLADE / CAM',
+    en: 'MOBILE: Left stick moves | Drag right side to aim | Tap FIRE / Hold MISSILE for Multi-Lock / DASH / BLADE / CAM',
+  },
+  pointerHint: {
+    th: 'คลิกที่หน้าจอเพื่อล็อกเมาส์ หรือกด ESC เพื่อหยุดเกม',
+    en: 'CLICK VIEWPORT FOR MOUSE AIM • ESC TO PAUSE',
+  },
+  head: { th: 'ส่วนหัว', en: 'HEAD' },
+  core: { th: 'ลำตัว', en: 'CORE' },
+  arms: { th: 'แขน', en: 'ARMS' },
+  legs: { th: 'ขา', en: 'LEGS' },
+  wings: { th: 'ปีก/บูสเตอร์', en: 'WINGS' },
+  primary: { th: 'ปืนหลัก', en: 'PRIMARY' },
+  missile: { th: 'มิสไซล์', en: 'MISSILE' },
+  melee: { th: 'อาวุธประชิด', en: 'MELEE' },
+  on: { th: 'เปิด', en: 'ON' },
+  off: { th: 'ปิด', en: 'OFF' },
+  dragRotate: { th: 'ลากบนตัวหุ่นเพื่อหมุนดู 360°', en: 'DRAG MECH TO ROTATE 360°' },
+  vexGreeting: {
+    th: 'ช่างใหญ่เวกซ์: "เฟรมวาลคีรีพร้อมปรับจูนแล้วเคสเทรล เลือกทรงที่ชอบแล้วอัดแต้ม Tune ให้สุดเลย!"',
+    en: 'CHIEF VEX: "Valkyrie frame is prepped, Kestrel. Pick the silhouette you love and dump Tune points into your playstyle!"',
+  },
+  irisSortie: {
+    th: 'ไอริส: "สัญญาณโปรโตคอลซีโร่กำลังขยายตัวเหนือทะเลเมฆ เลือกภารกิจหรือลงอารีน่าได้เลย"',
+    en: 'IRIS: "Protocol Zero signatures are spiking above the Cloud Sea. Select an operation or Arena duel."',
+  },
+  resetSave: { th: 'รีเซ็ตเซฟเกม', en: 'RESET SAVE DATA' },
+  cameraTps: { th: 'มุมมองหลังหุ่น', en: 'TPS VIEW' },
+  cameraCockpit: { th: 'มุมมองห้องนักบิน', en: 'COCKPIT VIEW' },
+};
+
+export function t(key: string, lang: Language): string {
+  const entry = DICT[key];
+  if (!entry) return key;
+  return entry[lang];
+}
+
+export function bt(text: BilingualText, lang: Language): string {
+  return text[lang];
+}
