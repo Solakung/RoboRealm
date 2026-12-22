@@ -191,6 +191,17 @@ export class RoboRealmEngine {
   private recoilBloom = 0;
   private afterimageTimer = 0;
 
+  // Cockpit interior animated pilot controls state
+  private cockpitStickX = 0;
+  private cockpitStickY = 0;
+  private cockpitThrottle = 0;
+  private cockpitStrafeX = 0;
+  private cockpitFiring = false;
+  private cockpitMissileHold = false;
+  private cockpitMissileFlash = 0;
+  private cockpitAltInput = 0;
+  private cockpitBootTimer = 1;
+
   // Multi-lock state
   private lockQueue: EnemyEntity[] = [];
   private lockAccum = 0;
@@ -293,7 +304,12 @@ export class RoboRealmEngine {
 
   public toggleCameraMode(): CameraMode {
     this.cameraMode = this.cameraMode === 'tps' ? 'cockpit' : 'tps';
-    audio.playUiClick(false);
+    if (this.cameraMode === 'cockpit') {
+      this.cockpitBootTimer = 0;
+      audio.playRadioBlip();
+    } else {
+      audio.playUiClick(false);
+    }
     return this.cameraMode;
   }
 
@@ -983,17 +999,34 @@ export class RoboRealmEngine {
       if (inp.missileReleased) {
         if (this.lockQueue.length > 0 && this.missileCooldown <= 0) {
           this.fireMissileBarrage();
+          this.cockpitMissileFlash = 1.0;
         } else if (this.missileCooldown <= 0 && this.enemies.length > 0) {
           const nearest = this.findBestTargetInCone(0.42);
           if (nearest) {
             this.lockQueue = [nearest, nearest];
             this.fireMissileBarrage();
+            this.cockpitMissileFlash = 1.0;
           }
         }
         this.lockQueue = [];
         this.lockAccum = 0;
       }
     }
+
+    // Update smooth animated cockpit controls (flight stick, throttle lever, buttons, boot scan)
+    const stickLerp = Math.min(1, dt * 14);
+    const targetStickX = Math.max(-1, Math.min(1, inp.lookDeltaX * 14 + inp.moveX * 0.65));
+    const targetStickY = Math.max(-1, Math.min(1, inp.lookDeltaY * 14 - inp.moveZ * 0.35));
+    const targetThrottle = this.quickBoostTimer > 0 ? 1.45 : isBoosting ? 1.25 : inp.moveZ;
+    this.cockpitStickX += (targetStickX - this.cockpitStickX) * stickLerp;
+    this.cockpitStickY += (targetStickY - this.cockpitStickY) * stickLerp;
+    this.cockpitThrottle += (targetThrottle - this.cockpitThrottle) * Math.min(1, dt * 11);
+    this.cockpitStrafeX += (inp.moveX - this.cockpitStrafeX) * stickLerp;
+    this.cockpitFiring = inp.firePrimary && !this.combatEnded;
+    this.cockpitMissileHold = inp.missileHold && !this.combatEnded;
+    this.cockpitMissileFlash = Math.max(0, this.cockpitMissileFlash - dt * 3.5);
+    this.cockpitAltInput = inp.moveY;
+    this.cockpitBootTimer = Math.min(1, this.cockpitBootTimer + dt * 3.8);
 
     // 6. Update World, Mode Systems, Enemies, Projectiles, Particles
     this.world?.update(dt, this.playerPos);
@@ -1958,6 +1991,10 @@ export class RoboRealmEngine {
 
     const bladePart = getPartById(this.currentLoadout.melee);
     const bladeCd = bladePart.weaponStats?.fireRate ?? 1.5;
+    const corePart = getPartById(this.currentLoadout.core);
+    const headPart = getPartById(this.currentLoadout.head);
+    const walkingActive = this.playerGrounded && this.playerVel.length() > 4;
+    const walkPhase = this.playerRig?.animPhase ?? 0;
 
     const snap: HudSnapshot = {
       cameraMode: this.cameraMode,
@@ -1990,6 +2027,27 @@ export class RoboRealmEngine {
       targets,
       timeSec: this.missionTime,
       kills: this.killCount,
+      cockpit: {
+        coreStyle: corePart.style,
+        headStyle: headPart.style,
+        coreName: corePart.name,
+        headName: headPart.name,
+        primaryColor: this.currentLoadout.colors.primary,
+        secondaryColor: this.currentLoadout.colors.secondary,
+        energyColor: this.currentLoadout.colors.energy,
+        stickX: this.cockpitStickX,
+        stickY: this.cockpitStickY,
+        throttle: this.cockpitThrottle,
+        strafeX: this.cockpitStrafeX,
+        firingPrimary: this.cockpitFiring,
+        missileHolding: this.cockpitMissileHold,
+        missileFlash: this.cockpitMissileFlash,
+        meleeActive: this.meleeSlashTimer > 0,
+        altInput: this.cockpitAltInput,
+        walkBobX: walkingActive ? Math.sin(walkPhase) : 0,
+        walkBobY: walkingActive ? Math.abs(Math.cos(walkPhase)) : 0,
+        bootProgress: this.cockpitBootTimer,
+      },
     };
 
     this.hudRenderer.render(snap);

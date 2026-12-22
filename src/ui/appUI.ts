@@ -773,7 +773,7 @@ export class AppUIController {
         </div>
       </div>
       ${radioHtml}
-      ${!this.isTouchDevice() && !this.save.settings.forceTouchControls ? `<div class="pointer-banner">${t('pointerHint', l)}</div>` : ''}
+      ${!this.isTouchDevice() && !this.save.settings.forceTouchControls && this.engine.getCameraMode() !== 'cockpit' ? `<div class="pointer-banner">${t('pointerHint', l)}</div>` : ''}
     `;
 
     this.root.querySelector('#btn-dock')?.addEventListener('click', () => {
