@@ -309,7 +309,7 @@ export class RoboRealmEngine {
     this.cameraMode = this.cameraMode === 'tps' ? 'cockpit' : 'tps';
     if (this.cameraMode === 'cockpit') {
       this.cockpitBootTimer = 0;
-      audio.playRadioBlip();
+      audio.playCockpitBoot();
     } else {
       audio.playUiClick(false);
     }
@@ -1006,6 +1006,7 @@ export class RoboRealmEngine {
       this.playerRig.root.position.copy(this.playerPos);
       this.playerRig.root.rotation.set(0, this.playerYaw, 0);
 
+      const prevStepIdx = Math.floor(this.playerRig.animPhase / Math.PI);
       const speedRatio = this.playerVel.length() / Math.max(1, this.playerStats.boostSpeed);
       animateMechRig(
         this.playerRig,
@@ -1028,6 +1029,9 @@ export class RoboRealmEngine {
         },
         dt
       );
+      if (this.playerGrounded && Math.floor(this.playerRig.animPhase / Math.PI) !== prevStepIdx) {
+        audio.playFootstep(Math.floor(this.playerRig.animPhase / Math.PI));
+      }
 
       this.playerRig.root.visible = this.cameraMode === 'tps';
     }
@@ -1149,7 +1153,7 @@ export class RoboRealmEngine {
       if (c.pos.distanceTo(this.playerPos) < 20) {
         c.collected = true;
         c.mesh.visible = false;
-        audio.playUiClick(true);
+        audio.playPickup();
         this.spawnParticle('ring', c.pos.clone(), new THREE.Vector3(), 0.45, 2, 16, '#ffd23f');
         this.callbacks.onOpenWorldReward({ credits: c.credits, crateId: c.id });
         this.emitOpenWorldStatus();
@@ -1179,7 +1183,7 @@ export class RoboRealmEngine {
           b.mesh.position.copy(b.pos);
           this.scene.add(b.mesh);
 
-          audio.playUiClick(true);
+          audio.playPickup();
           this.spawnParticle('ring', b.pos.clone(), new THREE.Vector3(), 0.6, 3, 24, '#3ef0d0');
           this.callbacks.onOpenWorldReward({ credits: 650, relayId: b.id });
           this.emitOpenWorldStatus();

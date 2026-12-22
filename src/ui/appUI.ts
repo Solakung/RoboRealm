@@ -243,7 +243,7 @@ export class AppUIController {
 
         <div class="title-footer">
           CALLSIGN: KESTREL &nbsp;|&nbsp; ${t('credits', l)}: <strong style="color:var(--gold)">${this.save.credits}</strong> &nbsp;|&nbsp;
-          ${l === 'th' ? 'เดินบนดาดฟ้า-บิน 3 มิติ • โลกเปิด 4 โซน • ปรับแต่ง TUNE • มุมมองห้องนักบิน' : 'WALK &amp; FLY 3D PIXEL MECHA • 4-ZONE OPEN SECTOR • TUNE • COCKPIT VIEW'}
+          SFX: Cozy Robots SFX by Spaceyyy
         </div>
       </div>
     `;
@@ -514,7 +514,7 @@ export class AppUIController {
         const id = (el as HTMLElement).dataset.equip!;
         const part = getPartById(id);
         this.save.loadout[part.slot] = id;
-        audio.playUiClick(true);
+        audio.playEquipPart();
         this.persist();
         this.engine.updateHangarMech(this.save.loadout);
         this.renderHangar();
@@ -529,7 +529,7 @@ export class AppUIController {
           this.save.credits -= part.cost;
           this.save.unlockedParts.push(id);
           this.save.loadout[part.slot] = id;
-          audio.playUiClick(true);
+          audio.playEquipPart();
           this.persist();
           this.engine.updateHangarMech(this.save.loadout);
           this.renderHangar();
