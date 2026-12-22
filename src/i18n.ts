@@ -59,12 +59,12 @@ const DICT: Record<string, BilingualText> = {
   bgmVol: { th: 'เสียงดนตรี BGM', en: 'BGM VOLUME' },
   sfxVol: { th: 'เสียงเอฟเฟกต์ SFX', en: 'SFX VOLUME' },
   controlsHelp: {
-    th: 'PC: WASD บิน | Space/Ctrl ขึ้น-ลง | Shift บูส | C แดชหลบ | คลิกซ้าย ยิง | คลิกขวา/E ค้างล็อกมิสไซล์ | Q/F ดาบพุ่งฟัน | V สลับมุมมองห้องนักบิน',
-    en: 'PC: WASD Move | Space/Ctrl Up-Down | Shift Boost | C Quick-Boost | LMB Fire | Hold RMB/E Multi-Lock Missiles | Q/F Dash Blade | V Cockpit View',
+    th: 'PC: WASD เดิน/บิน | Space ไอพ่นขึ้น | Shift บูส (ปล่อยเพื่อร่วงลง) | C แดช | คลิกซ้าย ปืน | คลิกขวา/E มิสไซล์ | Q/F ดาบ/หอก/หมุดกระแทก | R ยิงบีม Overdrive | V ห้องนักบิน',
+    en: 'PC: WASD Move | Space Jump-Jets | Shift Boost (release to drop) | C Dash | LMB Gun | RMB/E Missiles | Q/F Blade/Bunker | R Overdrive Beam | V Cockpit',
   },
   mobileHelp: {
-    th: 'มือถือ: จอยซ้ายควบคุมทิศทาง | ลากนิ้วด้านขวาเพื่อหันกล้อง | กดปุ่ม FIRE / MISSILE (กดค้างล็อกหลายเป้า) / DASH / BLADE / CAM',
-    en: 'MOBILE: Left stick moves | Drag right side to aim | Tap FIRE / Hold MISSILE for Multi-Lock / DASH / BLADE / CAM',
+    th: 'มือถือ: จอยซ้ายเดิน/บิน | UP/BOOST พุ่งบิน (ปล่อยเพื่อร่วง) | FIRE ปืน | MISSILE ค้างล็อกเป้า | BLADE ประชิด | OVR ยิงบีมพิเศษ | CAM ห้องนักบิน',
+    en: 'MOBILE: Left stick moves | UP/BOOST fly (release to drop) | FIRE Gun | Hold MISSILE | BLADE Melee | OVR Beam | CAM Cockpit',
   },
   pointerHint: {
     th: 'คลิกที่หน้าจอเพื่อล็อกเมาส์ หรือกด ESC เพื่อหยุดเกม',

@@ -175,6 +175,8 @@ export class RoboRealmEngine {
   private playerYaw = 0;
   private playerPitch = 0;
   private playerGrounded = false;
+  private playerFalling = false;
+  private landingTimer = 0;
   private playerAp = 1500;
   private playerEn = 150;
   private cameraMode: CameraMode = 'tps';
@@ -182,6 +184,7 @@ export class RoboRealmEngine {
   private primaryCooldown = 0;
   private missileCooldown = 0;
   private meleeCooldown = 0;
+  private overdriveCooldown = 0;
   private meleeSlashTimer = 0;
   private quickBoostTimer = 0;
   private quickBoostDir = new THREE.Vector3();
@@ -793,7 +796,9 @@ export class RoboRealmEngine {
     this.primaryCooldown = Math.max(0, this.primaryCooldown - dt);
     this.missileCooldown = Math.max(0, this.missileCooldown - dt);
     this.meleeCooldown = Math.max(0, this.meleeCooldown - dt);
+    this.overdriveCooldown = Math.max(0, this.overdriveCooldown - dt);
     this.meleeSlashTimer = Math.max(0, this.meleeSlashTimer - dt);
+    this.landingTimer = Math.max(0, this.landingTimer - dt);
     this.quickBoostTimer = Math.max(0, this.quickBoostTimer - dt);
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     this.damageFlash = Math.max(0, this.damageFlash - dt * 2.6);
@@ -812,10 +817,12 @@ export class RoboRealmEngine {
     const flatForward = new THREE.Vector3(-Math.sin(this.playerYaw), 0, -Math.cos(this.playerYaw)).normalize();
     const right = new THREE.Vector3(Math.cos(this.playerYaw), 0, -Math.sin(this.playerYaw)).normalize();
 
-    // 2. Walkable Deck & High-Speed Aerial Flight Physics
+    // 2. Walkable Deck, Gravity Free-Fall & High-Speed Aerial Flight Physics
     const wantsHoriz = Math.abs(inp.moveX) > 0.05 || Math.abs(inp.moveZ) > 0.05;
     const wantsMove = wantsHoriz || Math.abs(inp.moveY) > 0.05;
     const isBoosting = inp.boostHold && this.playerEn > 4;
+    const jumpThrusting = inp.moveY > 0.08 && this.playerEn > 2;
+    const thrustersEngaged = isBoosting || jumpThrusting || this.quickBoostTimer > 0;
 
     if (inp.quickBoostPressed && this.playerEn >= this.playerStats.quickBoostCost && this.quickBoostTimer <= 0.05) {
       this.playerEn -= this.playerStats.quickBoostCost;
@@ -838,22 +845,31 @@ export class RoboRealmEngine {
       this.performMeleeDash(forward);
     }
 
-    // Take off cleanly if jumping/ascending or boosting while grounded
-    if (this.playerGrounded && (inp.moveY > 0.1 || isBoosting)) {
-      this.playerGrounded = false;
+    if (inp.overdrivePressed && this.overdriveCooldown <= 0 && this.playerEn >= 30 && !this.combatEnded) {
+      this.performOverdriveBurst(forward);
     }
 
+    // Take off cleanly if jumping/ascending or boosting while grounded
+    if (this.playerGrounded && (jumpThrusting || isBoosting)) {
+      this.playerGrounded = false;
+      this.landingTimer = 0;
+    }
+
+    const prevVelY = this.playerVel.y;
+    const prevGrounded = this.playerGrounded;
     const desiredVel = new THREE.Vector3();
+
     if (this.quickBoostTimer > 0) {
       desiredVel.copy(this.quickBoostDir).multiplyScalar(this.playerStats.quickBoostSpeed);
+      this.playerVel.lerp(desiredVel, Math.min(1, 18 * dt));
       this.afterimageTimer -= dt;
       if (this.afterimageTimer <= 0) {
         this.afterimageTimer = 0.045;
         this.spawnParticle('spark', this.playerPos.clone(), new THREE.Vector3(), 0.22, 3.8, 0.5, this.currentLoadout.colors.energy);
       }
     } else if (this.playerGrounded) {
-      // Crisp bipedal walking speed on decks/rooftops!
-      this.playerEn = Math.min(this.playerStats.maxEn, this.playerEn + this.playerStats.enRegen * 1.35 * dt);
+      // Crisp bipedal walking on carrier decks, rooftops & sky-bridges!
+      this.playerEn = Math.min(this.playerStats.maxEn, this.playerEn + this.playerStats.enRegen * 1.4 * dt);
       if (wantsHoriz) {
         const walkDir = new THREE.Vector3()
           .addScaledVector(flatForward, inp.moveZ)
@@ -861,35 +877,54 @@ export class RoboRealmEngine {
         if (walkDir.lengthSq() > 0.001) walkDir.normalize();
         desiredVel.copy(walkDir).multiplyScalar(this.playerStats.cruiseSpeed * 0.55);
       }
-    } else {
+      this.playerVel.lerp(desiredVel, Math.min(1, 12 * dt));
+    } else if (isBoosting || jumpThrusting) {
+      // Active Thruster Flight (Boost Hover-Glide OR Vertical Jump-Jets — counteracts gravity!)
       const targetSpeed = isBoosting ? this.playerStats.boostSpeed : this.playerStats.cruiseSpeed;
       if (isBoosting) {
-        this.playerEn = Math.max(0, this.playerEn - 21 * dt);
-        if (!wantsMove) {
-          desiredVel.copy(forward).multiplyScalar(targetSpeed);
-        }
+        this.playerEn = Math.max(0, this.playerEn - 20 * dt);
       } else {
-        this.playerEn = Math.min(this.playerStats.maxEn, this.playerEn + this.playerStats.enRegen * dt);
+        this.playerEn = Math.max(0, this.playerEn - 9 * dt);
       }
 
       if (wantsMove) {
         const moveVec = new THREE.Vector3();
-        moveVec.addScaledVector(forward, inp.moveZ);
+        moveVec.addScaledVector(isBoosting ? forward : flatForward, inp.moveZ);
         moveVec.addScaledVector(right, inp.moveX);
-        moveVec.y += inp.moveY * 0.9;
+        moveVec.y += inp.moveY * 1.05;
         if (moveVec.lengthSq() > 0.001) moveVec.normalize();
         desiredVel.copy(moveVec).multiplyScalar(targetSpeed);
+      } else if (isBoosting) {
+        desiredVel.copy(forward).multiplyScalar(targetSpeed);
       }
+      this.playerVel.lerp(desiredVel, Math.min(1, 7.8 * dt));
+    } else {
+      // THRUSTERS OFF -> REAL GRAVITY & FREE-FALL! (Rapid EN regeneration while falling!)
+      this.playerEn = Math.min(this.playerStats.maxEn, this.playerEn + this.playerStats.enRegen * 1.15 * dt);
+
+      // Gentle horizontal air-drift control while falling
+      const airMove = new THREE.Vector3();
+      if (wantsHoriz) {
+        airMove.addScaledVector(flatForward, inp.moveZ);
+        airMove.addScaledVector(right, inp.moveX);
+        if (airMove.lengthSq() > 0.001) airMove.normalize();
+        airMove.multiplyScalar(this.playerStats.cruiseSpeed * 0.78);
+      }
+      this.playerVel.x += (airMove.x - this.playerVel.x) * Math.min(1, 5.2 * dt);
+      this.playerVel.z += (airMove.z - this.playerVel.z) * Math.min(1, 5.2 * dt);
+
+      // Smooth mecha gravity acceleration (stronger dive when pressing Ctrl/Down)
+      const gravity = inp.moveY < -0.1 ? 66 : 36;
+      const terminalFall = inp.moveY < -0.1 ? -82 : -56;
+      this.playerVel.y = Math.max(terminalFall, this.playerVel.y - gravity * dt);
     }
 
-    const accel = this.quickBoostTimer > 0 ? 18 : this.playerGrounded ? 12 : 7.5;
-    this.playerVel.lerp(desiredVel, Math.min(1, accel * dt));
     this.playerPos.addScaledVector(this.playerVel, dt);
 
     // Check Walkable Deck Landing (Aegis-7 Carrier Deck, Spire Rooftops, Sky-Bridges!)
     const footOffset = 4.15;
     let landedOnDeck = false;
-    if (this.world && !isBoosting && this.quickBoostTimer <= 0 && inp.moveY <= 0.05) {
+    if (this.world && !isBoosting && !jumpThrusting && this.quickBoostTimer <= 0) {
       for (const d of this.world.walkableDecks) {
         if (
           this.playerPos.x >= d.minX &&
@@ -898,7 +933,7 @@ export class RoboRealmEngine {
           this.playerPos.z <= d.maxZ
         ) {
           const targetY = d.topY + footOffset;
-          if (this.playerPos.y <= targetY + 2.2 && this.playerPos.y >= d.topY - 2.5) {
+          if (this.playerPos.y <= targetY + 2.4 && this.playerPos.y >= d.topY - 3.5) {
             this.playerPos.y = targetY;
             this.playerVel.y = 0;
             landedOnDeck = true;
@@ -907,12 +942,42 @@ export class RoboRealmEngine {
         }
       }
     }
-    this.playerGrounded = landedOnDeck;
 
-    // Soft altitude & world boundary
+    // Soft Cloud Sea lower floor auto-cushion (prevents falling out of world!)
     const worldLimit = this.world?.worldRadius ?? 410;
     const maxAlt = this.mode === 'openworld' ? 320 : 265;
-    this.playerPos.y = Math.max(8, Math.min(maxAlt, this.playerPos.y));
+    let hitCloudFloor = false;
+    if (this.playerPos.y <= 8) {
+      this.playerPos.y = 8;
+      if (this.playerVel.y < -12) hitCloudFloor = true;
+      this.playerVel.y = Math.max(0, this.playerVel.y);
+    } else if (this.playerPos.y > maxAlt) {
+      this.playerPos.y = maxAlt;
+      this.playerVel.y = Math.min(0, this.playerVel.y);
+    }
+
+    // Trigger crisp Landing Crouch + Dust Shockwave + Mechanical Thud on touchdown!
+    if ((landedOnDeck && !prevGrounded && prevVelY < -9) || hitCloudFloor) {
+      this.landingTimer = prevVelY < -26 ? 0.42 : 0.28;
+      audio.playLandingThud(prevVelY < -26);
+      const footPos = this.playerPos.clone();
+      footPos.y -= 3.8;
+      this.spawnParticle('ring', footPos, new THREE.Vector3(), 0.36, 2.5, 11.5, '#dce4ed');
+      for (let k = 0; k < 3; k++) {
+        this.spawnParticle(
+          'smoke',
+          footPos.clone(),
+          new THREE.Vector3((Math.random() - 0.5) * 18, 3, (Math.random() - 0.5) * 18),
+          0.45,
+          2.0,
+          5.5
+        );
+      }
+    }
+
+    this.playerGrounded = landedOnDeck;
+    this.playerFalling = !this.playerGrounded && !thrustersEngaged && this.playerVel.y < -6.5;
+
     const horizDist = Math.hypot(this.playerPos.x, this.playerPos.z);
     if (horizDist > worldLimit) {
       const pull = worldLimit / horizDist;
@@ -936,7 +1001,7 @@ export class RoboRealmEngine {
       }
     }
 
-    // 3. Animate Articulated Player Mech Rig!
+    // 3. Animate Articulated Player Mech Rig (Walk, Fall, Landing Crouch, Boost, Melee!)
     if (this.playerRig) {
       this.playerRig.root.position.copy(this.playerPos);
       this.playerRig.root.rotation.set(0, this.playerYaw, 0);
@@ -948,6 +1013,9 @@ export class RoboRealmEngine {
           mode: 'combat',
           timeSec: this.missionTime,
           grounded: this.playerGrounded,
+          falling: this.playerFalling,
+          velY: this.playerVel.y,
+          landingRatio: Math.min(1, this.landingTimer / 0.34),
           speedRatio,
           moveLocalX: inp.moveX,
           moveLocalZ: inp.moveZ,
@@ -964,14 +1032,15 @@ export class RoboRealmEngine {
       this.playerRig.root.visible = this.cameraMode === 'tps';
     }
 
-    // 4. Camera Placement (TPS Dynamic Chase vs Cockpit View)
-    const targetFov = this.quickBoostTimer > 0 ? 78 : isBoosting ? 71 : 64;
+    // 4. Camera Placement (TPS Dynamic Chase vs Cockpit View with landing crouch jolt)
+    const targetFov = this.quickBoostTimer > 0 ? 78 : isBoosting ? 71 : this.playerFalling ? 67 : 64;
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, 8 * dt);
     this.camera.updateProjectionMatrix();
 
     if (this.cameraMode === 'cockpit') {
       const shake = this.damageFlash > 0.1 ? (Math.random() - 0.5) * 0.45 : 0;
-      this.camera.position.set(this.playerPos.x + shake, this.playerPos.y + 1.9 + shake, this.playerPos.z);
+      const landDip = Math.min(1, this.landingTimer / 0.34) * -0.75;
+      this.camera.position.set(this.playerPos.x + shake, this.playerPos.y + 1.9 + landDip + shake, this.playerPos.z);
       const lookTarget = this.camera.position.clone().addScaledVector(forward, 100);
       this.camera.lookAt(lookTarget);
       this.camera.rotation.z += -inp.moveX * 0.12;
@@ -1172,7 +1241,7 @@ export class RoboRealmEngine {
     const wpn = getPartById(this.currentLoadout.primary);
     const st = wpn.weaponStats!;
     this.primaryCooldown = 1 / st.fireRate;
-    this.recoilBloom = Math.min(1, this.recoilBloom + 0.42);
+    this.recoilBloom = Math.min(1, this.recoilBloom + (st.kind === 'shotgun' || st.kind === 'beam' ? 0.72 : 0.42));
 
     const origin = new THREE.Vector3();
     if (this.playerRig && this.cameraMode === 'tps') {
@@ -1183,46 +1252,61 @@ export class RoboRealmEngine {
     }
 
     const aimTarget = this.findBestTargetInCone(0.24);
-    const dir = forward.clone();
+    const baseDir = forward.clone();
     if (aimTarget) {
       const dist = aimTarget.pos.distanceTo(origin);
       const tFlight = dist / st.projectileSpeed;
       const leadPos = aimTarget.pos.clone().addScaledVector(aimTarget.vel, tFlight * 0.65);
-      dir.copy(leadPos).sub(origin).normalize();
+      baseDir.copy(leadPos).sub(origin).normalize();
     }
 
+    const pellets = st.burstCount ?? 1;
     const sp = st.spread ?? 0.01;
-    dir.x += (Math.random() - 0.5) * sp;
-    dir.y += (Math.random() - 0.5) * sp;
-    dir.z += (Math.random() - 0.5) * sp;
-    dir.normalize();
-
     const mat = new THREE.MeshBasicMaterial({ color: st.color ?? '#ffd24c' });
     const geo =
-      st.kind === 'rail'
-        ? new THREE.BoxGeometry(0.45, 0.45, 9.0)
-        : st.kind === 'plasma'
-          ? this.heavyBulletGeo
-          : this.bulletGeo;
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.copy(origin);
-    mesh.lookAt(origin.clone().add(dir));
-    this.scene.add(mesh);
+      st.kind === 'beam'
+        ? new THREE.BoxGeometry(1.55, 1.55, 16.5)
+        : st.kind === 'rail'
+          ? new THREE.BoxGeometry(0.45, 0.45, 9.0)
+          : st.kind === 'plasma' || st.kind === 'shotgun'
+            ? this.heavyBulletGeo
+            : this.bulletGeo;
 
-    this.projectiles.push({
-      mesh,
-      pos: origin,
-      vel: dir.multiplyScalar(st.projectileSpeed),
-      fromPlayer: true,
-      isMissile: false,
-      damage: st.damage * this.playerStats.primaryDamageMult,
-      life: (st.range ?? 400) / st.projectileSpeed,
-      smokeTimer: 0,
-      speed: st.projectileSpeed,
-      turnRate: 0,
-    });
+    for (let p = 0; p < pellets; p++) {
+      const dir = baseDir.clone();
+      dir.x += (Math.random() - 0.5) * sp;
+      dir.y += (Math.random() - 0.5) * sp;
+      dir.z += (Math.random() - 0.5) * sp;
+      dir.normalize();
 
-    audio.playShot(st.kind === 'gatling' || st.kind === 'plasma' || st.kind === 'rail' ? st.kind : 'rifle');
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.copy(origin);
+      mesh.lookAt(origin.clone().add(dir));
+      this.scene.add(mesh);
+
+      this.projectiles.push({
+        mesh,
+        pos: origin.clone(),
+        vel: dir.multiplyScalar(st.projectileSpeed),
+        fromPlayer: true,
+        isMissile: false,
+        damage: st.damage * this.playerStats.primaryDamageMult,
+        life: (st.range ?? 400) / st.projectileSpeed,
+        smokeTimer: 0,
+        speed: st.projectileSpeed,
+        turnRate: 0,
+      });
+    }
+
+    if (st.kind === 'beam' || st.kind === 'shotgun') {
+      this.spawnParticle('ring', origin.clone(), new THREE.Vector3(), 0.22, 1.2, st.kind === 'beam' ? 7.5 : 5.0, st.color);
+    }
+
+    const sfxKind =
+      st.kind === 'gatling' || st.kind === 'plasma' || st.kind === 'rail' || st.kind === 'shotgun' || st.kind === 'beam'
+        ? st.kind
+        : 'rifle';
+    audio.playShot(sfxKind);
   }
 
   private updateMultiLock(dt: number): void {
@@ -1305,12 +1389,14 @@ export class RoboRealmEngine {
     const blade = getPartById(this.currentLoadout.melee);
     const st = blade.weaponStats!;
     this.meleeCooldown = st.fireRate;
-    this.meleeSlashTimer = 0.28;
-    this.invulnTimer = 0.3;
+    this.meleeSlashTimer = 0.3;
+    this.invulnTimer = 0.32;
     this.playerGrounded = false;
+    this.landingTimer = 0;
 
+    const maxLungeDist = st.kind === 'lance' ? 115 : st.kind === 'bunker' ? 75 : 92;
     let lungeTarget: EnemyEntity | null = null;
-    let bestD = 88;
+    let bestD = maxLungeDist;
     for (const e of this.enemies) {
       const d = e.pos.distanceTo(this.playerPos);
       if (d < bestD) {
@@ -1320,20 +1406,110 @@ export class RoboRealmEngine {
     }
 
     const lungeDir = lungeTarget ? lungeTarget.pos.clone().sub(this.playerPos).normalize() : forward.clone();
-    this.quickBoostTimer = 0.22;
+    this.quickBoostTimer = st.kind === 'lance' ? 0.28 : 0.22;
     this.quickBoostDir.copy(lungeDir);
-    this.playerVel.copy(lungeDir).multiplyScalar(195);
+    this.playerVel.copy(lungeDir).multiplyScalar(st.kind === 'lance' ? 235 : 195);
 
-    audio.playMeleeSlash();
+    if (st.kind === 'bunker') {
+      audio.playExplosion(true);
+    } else {
+      audio.playMeleeSlash();
+    }
+
     const slashPos = this.playerPos.clone().addScaledVector(lungeDir, 8);
-    this.spawnParticle('ring', slashPos, new THREE.Vector3(), 0.28, 3.0, 14.0, st.color ?? '#3ef0d0');
+    const col = st.color ?? '#3ef0d0';
+    this.spawnParticle('ring', slashPos, new THREE.Vector3(), 0.32, 3.2, st.kind === 'bunker' ? 19.0 : 15.0, col);
 
-    const cleaveRange = (st.range ?? 52) * 0.65;
+    // Launch a visible 3D pixel crescent energy slash wave forward (for Saber/Twin/Greatsword/Lance)!
+    if (st.kind !== 'bunker') {
+      const waveW = st.kind === 'greatsword' ? 10.5 : st.kind === 'lance' ? 2.4 : 6.8;
+      const waveH = st.kind === 'lance' ? 2.4 : 1.0;
+      const waveD = st.kind === 'lance' ? 11.0 : 2.2;
+      const waveMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(waveW, waveH, waveD),
+        new THREE.MeshBasicMaterial({ color: col })
+      );
+      waveMesh.position.copy(slashPos);
+      waveMesh.lookAt(slashPos.clone().add(lungeDir));
+      this.scene.add(waveMesh);
+      this.projectiles.push({
+        mesh: waveMesh,
+        pos: slashPos.clone(),
+        vel: lungeDir.clone().multiplyScalar(175),
+        fromPlayer: true,
+        isMissile: false,
+        damage: st.damage * 0.55 * this.playerStats.meleeDamageMult,
+        life: 0.42,
+        smokeTimer: 0,
+        speed: 175,
+        turnRate: 0,
+      });
+    } else {
+      // Pile Bunker massive kinetic shock blast!
+      this.spawnParticle('explosion', slashPos, new THREE.Vector3(), 0.4, 3.5, 16.0, '#ffd23f');
+    }
+
+    const cleaveRange = (st.range ?? 54) * 0.72;
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
       if (e.pos.distanceTo(this.playerPos) <= cleaveRange + e.radius) {
         this.damageEnemy(e, st.damage * this.playerStats.meleeDamageMult, true);
       }
+    }
+  }
+
+  /**
+   * 4th Special Weapon [R]: CORE OVERDRIVE BEAM & RADIAL NOVA
+   * Fires a massive energy cannon wave forward + clears nearby enemy projectiles!
+   */
+  private performOverdriveBurst(forward: THREE.Vector3): void {
+    this.overdriveCooldown = 6.5;
+    this.playerEn = Math.max(0, this.playerEn - 30);
+    this.invulnTimer = 0.45;
+    this.recoilBloom = 1.0;
+
+    const energyCol = this.currentLoadout.colors.energy;
+    audio.playOverdriveBeam();
+    this.spawnParticle('ring', this.playerPos.clone(), new THREE.Vector3(), 0.5, 4.0, 28.0, energyCol);
+
+    // Clear nearby incoming enemy bullets with radial shockwave
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      if (!p.fromPlayer && p.pos.distanceTo(this.playerPos) < 62) {
+        this.spawnParticle('spark', p.pos.clone(), new THREE.Vector3(), 0.2, 1.5, 4.0, energyCol);
+        this.scene.remove(p.mesh);
+        this.projectiles.splice(i, 1);
+      }
+    }
+
+    // Launch a 3-beam Overdrive Mega-Volley forward!
+    const aimTarget = this.findBestTargetInCone(0.32);
+    const baseDir = aimTarget ? aimTarget.pos.clone().sub(this.playerPos).normalize() : forward.clone();
+    const right = new THREE.Vector3(Math.cos(this.playerYaw), 0, -Math.sin(this.playerYaw));
+
+    for (const offset of [-1, 0, 1]) {
+      const origin = this.playerPos.clone().addScaledVector(right, offset * 2.6).addScaledVector(baseDir, 4.5);
+      const dir = baseDir.clone().addScaledVector(right, offset * 0.045).normalize();
+      const beamMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(2.1, 2.1, 22),
+        new THREE.MeshBasicMaterial({ color: energyCol })
+      );
+      beamMesh.position.copy(origin);
+      beamMesh.lookAt(origin.clone().add(dir));
+      this.scene.add(beamMesh);
+
+      this.projectiles.push({
+        mesh: beamMesh,
+        pos: origin,
+        vel: dir.multiplyScalar(340),
+        fromPlayer: true,
+        isMissile: false,
+        damage: 145 * this.playerStats.primaryDamageMult,
+        life: 1.4,
+        smokeTimer: 0,
+        speed: 340,
+        turnRate: 0,
+      });
     }
   }
 
@@ -2008,6 +2184,7 @@ export class RoboRealmEngine {
       pitchRad: this.playerPitch,
       rollRad: 0,
       grounded: this.playerGrounded,
+      falling: this.playerFalling,
       boosting: isBoosting,
       quickBoosting: this.quickBoostTimer > 0,
       damageFlash: this.damageFlash,
@@ -2015,6 +2192,7 @@ export class RoboRealmEngine {
       recoilBloom: this.recoilBloom,
       missileReadyRatio: 1 - Math.min(1, this.missileCooldown / Math.max(0.1, this.playerStats.missileReload)),
       meleeReadyRatio: 1 - Math.min(1, this.meleeCooldown / Math.max(0.1, bladeCd)),
+      overdriveReadyRatio: 1 - Math.min(1, this.overdriveCooldown / 6.5),
       activeLockCount: this.lockQueue.length,
       maxLocks: this.playerStats.maxLocks,
       missileCharging: this.lockQueue.length > 0 || this.lockAccum > 0,

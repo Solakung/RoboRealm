@@ -10,6 +10,7 @@ export interface InputState {
   boostHold: boolean;
   quickBoostPressed: boolean;
   meleePressed: boolean;
+  overdrivePressed: boolean;
   cameraTogglePressed: boolean;
   pausePressed: boolean;
   dockPressed: boolean;
@@ -36,6 +37,7 @@ export class InputManager {
   private pendingLookY = 0;
   private pendingQuickBoost = false;
   private pendingMelee = false;
+  private pendingOverdrive = false;
   private pendingCamToggle = false;
   private pendingPause = false;
   private pendingDock = false;
@@ -109,9 +111,10 @@ export class InputManager {
     else if (btn === 'down') this.touchDown = down;
   }
 
-  public triggerAction(action: 'quickBoost' | 'melee' | 'camera' | 'pause' | 'dock'): void {
+  public triggerAction(action: 'quickBoost' | 'melee' | 'overdrive' | 'camera' | 'pause' | 'dock'): void {
     if (action === 'quickBoost') this.pendingQuickBoost = true;
     else if (action === 'melee') this.pendingMelee = true;
+    else if (action === 'overdrive') this.pendingOverdrive = true;
     else if (action === 'camera') this.pendingCamToggle = true;
     else if (action === 'pause') this.pendingPause = true;
     else if (action === 'dock') this.pendingDock = true;
@@ -127,6 +130,7 @@ export class InputManager {
       if (!this.keys.has(e.code)) {
         if (e.code === 'KeyC') this.pendingQuickBoost = true;
         if (e.code === 'KeyQ' || e.code === 'KeyF') this.pendingMelee = true;
+        if (e.code === 'KeyR') this.pendingOverdrive = true;
         if (e.code === 'KeyV') this.pendingCamToggle = true;
         if (e.code === 'KeyH') this.pendingDock = true;
       }
@@ -244,6 +248,7 @@ export class InputManager {
       boostHold: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchBoost || padBoost,
       quickBoostPressed: this.pendingQuickBoost,
       meleePressed: this.pendingMelee,
+      overdrivePressed: this.pendingOverdrive,
       cameraTogglePressed: this.pendingCamToggle,
       pausePressed: this.pendingPause,
       dockPressed: this.pendingDock,
@@ -251,6 +256,7 @@ export class InputManager {
 
     this.pendingQuickBoost = false;
     this.pendingMelee = false;
+    this.pendingOverdrive = false;
     this.pendingCamToggle = false;
     this.pendingPause = false;
     this.pendingDock = false;

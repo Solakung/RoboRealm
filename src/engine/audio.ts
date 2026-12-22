@@ -107,7 +107,7 @@ export class RetroAudioEngine {
     }
   }
 
-  public playShot(kind: 'rifle' | 'gatling' | 'plasma' | 'rail' = 'rifle'): void {
+  public playShot(kind: 'rifle' | 'gatling' | 'plasma' | 'rail' | 'shotgun' | 'beam' = 'rifle'): void {
     this.unlock();
     if (kind === 'gatling') {
       this.playTone(460, 140, 0.055, 'sawtooth', 0.12);
@@ -118,10 +118,30 @@ export class RetroAudioEngine {
     } else if (kind === 'rail') {
       this.playTone(1300, 95, 0.24, 'sawtooth', 0.22);
       this.playNoise(0.18, 1200, 0.2);
+    } else if (kind === 'shotgun') {
+      this.playNoise(0.2, 720, 0.3, 0.6);
+      this.playTone(260, 62, 0.16, 'sawtooth', 0.24);
+    } else if (kind === 'beam') {
+      this.playTone(880, 210, 0.34, 'sawtooth', 0.24);
+      this.playTone(440, 110, 0.36, 'square', 0.18);
+      this.playNoise(0.26, 1600, 0.16);
     } else {
       this.playTone(580, 170, 0.085, 'square', 0.14);
       this.playNoise(0.06, 1500, 0.1);
     }
+  }
+
+  public playLandingThud(heavy = false): void {
+    this.unlock();
+    this.playTone(heavy ? 110 : 145, 36, heavy ? 0.22 : 0.14, 'triangle', heavy ? 0.3 : 0.2);
+    this.playNoise(heavy ? 0.16 : 0.09, 360, heavy ? 0.22 : 0.13, 0.7);
+  }
+
+  public playOverdriveBeam(): void {
+    this.unlock();
+    this.playTone(320, 960, 0.14, 'sawtooth', 0.2);
+    this.playTone(960, 140, 0.45, 'sawtooth', 0.28, 'sfx', 0.12);
+    this.playNoise(0.42, 950, 0.26, 0.8, 0.1);
   }
 
   public playLockBeep(lockIndex: number): void {

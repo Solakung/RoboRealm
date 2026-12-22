@@ -29,8 +29,9 @@ export class TouchControlsUI {
         <div id="touch-knob" class="touch-stick-knob"></div>
       </div>
       <div class="touch-alt-col">
-        <button id="tbtn-up" class="touch-px-btn" style="width:52px;height:46px;">UP</button>
-        <button id="tbtn-down" class="touch-px-btn" style="width:52px;height:46px;">DN</button>
+        <button id="tbtn-up" class="touch-px-btn" style="width:52px;height:44px;">UP</button>
+        <button id="tbtn-down" class="touch-px-btn" style="width:52px;height:44px;">DN</button>
+        <button id="tbtn-over" class="touch-px-btn blade" style="width:52px;height:44px;border-color:#ff4cf0;">OVR</button>
       </div>
       <div class="touch-btn-pad">
         <button id="tbtn-dash" class="touch-px-btn">DASH</button>
@@ -154,7 +155,7 @@ export class TouchControlsUI {
     bindHold('tbtn-down', 'down');
 
     // Tap action buttons
-    const bindTap = (id: string, action: 'quickBoost' | 'melee' | 'camera') => {
+    const bindTap = (id: string, action: 'quickBoost' | 'melee' | 'overdrive' | 'camera') => {
       const el = this.container.querySelector(`#${id}`) as HTMLElement;
       const trigger = (e: Event) => {
         e.preventDefault();
@@ -168,6 +169,7 @@ export class TouchControlsUI {
 
     bindTap('tbtn-dash', 'quickBoost');
     bindTap('tbtn-blade', 'melee');
+    bindTap('tbtn-over', 'overdrive');
     bindTap('tbtn-cam', 'camera');
   }
 }

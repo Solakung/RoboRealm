@@ -37,7 +37,21 @@ export interface PartDefinition {
     spread?: number;
     range?: number;
     color?: string;
-    kind?: 'rifle' | 'gatling' | 'plasma' | 'rail' | 'swarm' | 'micro' | 'heavy' | 'saber' | 'twin' | 'greatsword';
+    kind?:
+      | 'rifle'
+      | 'gatling'
+      | 'plasma'
+      | 'rail'
+      | 'shotgun'
+      | 'beam'
+      | 'swarm'
+      | 'micro'
+      | 'heavy'
+      | 'saber'
+      | 'twin'
+      | 'greatsword'
+      | 'bunker'
+      | 'lance';
   };
 }
 

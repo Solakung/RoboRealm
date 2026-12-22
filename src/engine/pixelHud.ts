@@ -52,6 +52,7 @@ export interface HudSnapshot {
   pitchRad: number;
   rollRad: number;
   grounded: boolean;
+  falling?: boolean;
   boosting: boolean;
   quickBoosting: boolean;
   damageFlash: number; // 0..1
@@ -59,6 +60,7 @@ export interface HudSnapshot {
   recoilBloom: number;
   missileReadyRatio: number; // 0..1
   meleeReadyRatio: number; // 0..1
+  overdriveReadyRatio?: number; // 0..1
   activeLockCount: number;
   maxLocks: number;
   missileCharging: boolean;
@@ -330,7 +332,18 @@ export class PixelHudRenderer {
       this.drawText(`LOCK ${snap.activeLockCount}/${snap.maxLocks}`, cx, cy + fcsR + 4, '#ff9d2e', 'center');
     }
 
-    // 5. Left & Right Ace-Combat Style Speed / Altitude Tapes + Stance tag
+    // 5. Left & Right Ace-Combat Style Speed / Altitude Tapes + Stance tag (GND / FALL / ALT)
+    if (snap.falling) {
+      // Crisp upward vertical falling wind streaks along screen edges!
+      ctx.fillStyle = 'rgba(220, 238, 255, 0.32)';
+      const fallSeed = Math.floor(snap.timeSec * 36);
+      for (let i = 0; i < 10; i++) {
+        const sx = i < 5 ? 16 + ((i * 29 + fallSeed * 3) % 44) : w - 60 + ((i * 31 + fallSeed * 5) % 44);
+        const sy = ((i * 53 - fallSeed * 11) % h + h) % h;
+        ctx.fillRect(sx, sy, 1, 7);
+      }
+    }
+
     const tapeY = cy - 22;
     const tapeH = 44;
     ctx.fillStyle = 'rgba(10, 16, 24, 0.5)';
@@ -341,8 +354,10 @@ export class PixelHudRenderer {
     ctx.fillRect(cx + 48, tapeY, 1, tapeH);
     this.drawText(`${Math.round(snap.speed * 6)}`, cx - 50, cy - 2, '#3ef0d0', 'right');
     this.drawText('SPD', cx - 50, tapeY - 6, '#8fa6bd', 'right');
-    this.drawText(`${Math.round(snap.altitude * 4)}`, cx + 51, cy - 2, '#3ef0d0', 'left');
-    this.drawText(snap.grounded ? 'GND' : 'ALT', cx + 51, tapeY - 6, snap.grounded ? '#ffd23f' : '#8fa6bd', 'left');
+    this.drawText(`${Math.round(snap.altitude * 4)}`, cx + 51, cy - 2, snap.falling ? '#ff9d2e' : '#3ef0d0', 'left');
+    const altTag = snap.grounded ? 'GND' : snap.falling ? 'FALL' : 'ALT';
+    const altCol = snap.grounded ? '#ffd23f' : snap.falling ? '#ff5c6c' : '#8fa6bd';
+    this.drawText(altTag, cx + 51, tapeY - 6, altCol, 'left');
 
     // 6. Top Compass, Sector Zone Name & Boss / Escort Bar
     const deg = ((Math.round((-snap.headingRad * 180) / Math.PI) % 360) + 360) % 360;
@@ -374,12 +389,12 @@ export class PixelHudRenderer {
       this.drawText('HERON-2 HULL', cx, 25, '#3ef0d0', 'center');
     }
 
-    // 7. Bottom-Left AP / EN / Weapon Ready Bars
+    // 7. Bottom-Left AP / EN / 4-Weapon Ready Bars (MSL / BLD / OVR)
     const panelX = 6;
-    const panelY = h - 34;
-    ctx.fillStyle = 'rgba(10, 15, 22, 0.78)';
-    ctx.fillRect(panelX, panelY, 92, 29);
-    this.drawRectStroke(panelX, panelY, 92, 29, 'rgba(255, 157, 46, 0.55)');
+    const panelY = h - 41;
+    ctx.fillStyle = 'rgba(10, 15, 22, 0.8)';
+    ctx.fillRect(panelX, panelY, 94, 36);
+    this.drawRectStroke(panelX, panelY, 94, 36, 'rgba(255, 157, 46, 0.55)');
 
     const apRatio = Math.max(0, Math.min(1, snap.ap / Math.max(1, snap.maxAp)));
     const enRatio = Math.max(0, Math.min(1, snap.en / Math.max(1, snap.maxEn)));
@@ -390,27 +405,34 @@ export class PixelHudRenderer {
     ctx.fillRect(panelX + 14, panelY + 3, 52, 5);
     ctx.fillStyle = apCol;
     ctx.fillRect(panelX + 14, panelY + 3, Math.round(52 * apRatio), 5);
-    this.drawText(`${Math.ceil(snap.ap)}`, panelX + 89, panelY + 3, '#edf2f7', 'right');
+    this.drawText(`${Math.ceil(snap.ap)}`, panelX + 91, panelY + 3, '#edf2f7', 'right');
 
     this.drawText('EN', panelX + 3, panelY + 11, '#ff9d2e');
     ctx.fillStyle = '#1b2633';
     ctx.fillRect(panelX + 14, panelY + 11, 52, 5);
     ctx.fillStyle = '#ff9d2e';
     ctx.fillRect(panelX + 14, panelY + 11, Math.round(52 * enRatio), 5);
-    this.drawText(`${Math.round(enRatio * 100)}%`, panelX + 89, panelY + 11, '#ffd27a', 'right');
+    this.drawText(`${Math.round(enRatio * 100)}%`, panelX + 91, panelY + 11, '#ffd27a', 'right');
 
-    // Missile & Blade readiness micro-bars
-    this.drawText('MSL', panelX + 3, panelY + 20, snap.missileReadyRatio >= 1 ? '#ffd23f' : '#6c7c8c');
+    // Missile [E], Melee Blade [Q], Overdrive Beam [R] readiness bars
+    this.drawText('E:MSL', panelX + 3, panelY + 20, snap.missileReadyRatio >= 1 ? '#ffd23f' : '#6c7c8c');
     ctx.fillStyle = '#1b2633';
-    ctx.fillRect(panelX + 18, panelY + 21, 24, 3);
+    ctx.fillRect(panelX + 25, panelY + 21, 20, 3);
     ctx.fillStyle = snap.missileReadyRatio >= 1 ? '#ffd23f' : '#8a6b28';
-    ctx.fillRect(panelX + 18, panelY + 21, Math.round(24 * snap.missileReadyRatio), 3);
+    ctx.fillRect(panelX + 25, panelY + 21, Math.round(20 * snap.missileReadyRatio), 3);
 
-    this.drawText('BLD', panelX + 47, panelY + 20, snap.meleeReadyRatio >= 1 ? '#3ef0d0' : '#6c7c8c');
+    this.drawText('Q:BLD', panelX + 48, panelY + 20, snap.meleeReadyRatio >= 1 ? '#3ef0d0' : '#6c7c8c');
     ctx.fillStyle = '#1b2633';
-    ctx.fillRect(panelX + 62, panelY + 21, 24, 3);
+    ctx.fillRect(panelX + 70, panelY + 21, 20, 3);
     ctx.fillStyle = snap.meleeReadyRatio >= 1 ? '#3ef0d0' : '#286b66';
-    ctx.fillRect(panelX + 62, panelY + 21, Math.round(24 * snap.meleeReadyRatio), 3);
+    ctx.fillRect(panelX + 70, panelY + 21, Math.round(20 * snap.meleeReadyRatio), 3);
+
+    const ovrRatio = snap.overdriveReadyRatio ?? 1;
+    this.drawText('R:OVR', panelX + 3, panelY + 28, ovrRatio >= 1 ? '#ff4cf0' : '#6c7c8c');
+    ctx.fillStyle = '#1b2633';
+    ctx.fillRect(panelX + 25, panelY + 29, 65, 3);
+    ctx.fillStyle = ovrRatio >= 1 ? '#ff4cf0' : '#692a66';
+    ctx.fillRect(panelX + 25, panelY + 29, Math.round(65 * ovrRatio), 3);
 
     // 8. Bottom-Right Pixel Radar Minimap
     const radR = 16;
