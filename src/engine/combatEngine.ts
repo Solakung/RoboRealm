@@ -177,6 +177,9 @@ export class RoboRealmEngine {
   private playerGrounded = false;
   private playerFalling = false;
   private landingTimer = 0;
+  private divePullupTimer = 0;
+  private divePullupDuration = 0.58;
+  private divePullupIntensity = 0;
   private playerAp = 1500;
   private playerEn = 150;
   private cameraMode: CameraMode = 'tps';
@@ -854,6 +857,7 @@ export class RoboRealmEngine {
     this.overdriveCooldown = Math.max(0, this.overdriveCooldown - dt);
     this.meleeSlashTimer = Math.max(0, this.meleeSlashTimer - dt);
     this.landingTimer = Math.max(0, this.landingTimer - dt);
+    this.divePullupTimer = Math.max(0, this.divePullupTimer - dt);
     this.quickBoostTimer = Math.max(0, this.quickBoostTimer - dt);
     this.invulnTimer = Math.max(0, this.invulnTimer - rawDt);
     this.damageFlash = Math.max(0, this.damageFlash - rawDt * 2.6);
@@ -913,12 +917,16 @@ export class RoboRealmEngine {
     const flatForward = new THREE.Vector3(-Math.sin(this.playerYaw), 0, -Math.cos(this.playerYaw)).normalize();
     const right = new THREE.Vector3(Math.cos(this.playerYaw), 0, -Math.sin(this.playerYaw)).normalize();
 
-    // 2. Walkable Deck, Gravity Free-Fall & High-Speed Aerial Flight Physics
+    // 2. Walkable Deck, Gravity Free-Fall, Eco vs Afterburner Detent & Fighter-Jet Pull-Up Physics!
+    const AFTERBURNER_GATE = 0.65;
     const wantsHoriz = Math.abs(inp.moveX) > 0.05 || Math.abs(inp.moveZ) > 0.05;
     const wantsMove = wantsHoriz || Math.abs(inp.moveY) > 0.05;
     const isBoosting = inp.boostHold && this.playerEn > 4;
-    const jumpThrusting = inp.moveY > 0.08 && this.playerEn > 2;
-    const thrustersEngaged = isBoosting || jumpThrusting || this.quickBoostTimer > 0;
+    const ecoThrusting = inp.moveY > 0.08 && inp.moveY <= AFTERBURNER_GATE;
+    const abClimbThrusting = inp.moveY > AFTERBURNER_GATE && this.playerEn > 2;
+    const jumpThrusting = ecoThrusting || abClimbThrusting;
+    const afterburnerEngaged = isBoosting || abClimbThrusting || this.quickBoostTimer > 0;
+    const thrustersEngaged = afterburnerEngaged || ecoThrusting;
 
     if (inp.quickBoostPressed && this.playerEn >= this.playerStats.quickBoostCost && this.quickBoostTimer <= 0.05) {
       this.playerEn -= this.playerStats.quickBoostCost;
@@ -951,43 +959,51 @@ export class RoboRealmEngine {
       this.landingTimer = 0;
     }
 
-    // Dramatic Turbo Ignition Recovery Burst when flipping out of a head-first dive into Boost/Dash!
-    if (this.playerFalling && (isBoosting || this.quickBoostTimer > 0 || jumpThrusting)) {
+    // Fighter-Jet High-G Dive Pull-Up Trigger (when engaging thrusters out of a steep fall!)
+    if (this.playerFalling && thrustersEngaged && this.divePullupTimer <= 0 && this.playerVel.y < -11) {
+      const diveSpeed = Math.min(82, Math.abs(this.playerVel.y));
+      this.divePullupIntensity = Math.min(1, diveSpeed / 54);
+      this.divePullupDuration = this.quickBoostTimer > 0 ? 0.34 : 0.46 + this.divePullupIntensity * 0.28;
+      this.divePullupTimer = this.divePullupDuration;
+
+      // Retro-fire shockwave from foot thrusters + high-G wingtip vapor ring!
       const energyCol = this.currentLoadout.colors.energy;
-      this.spawnParticle('ring', this.playerPos.clone(), new THREE.Vector3(), 0.34, 2.2, 12.5, energyCol);
-      this.spawnParticle('ring', this.playerPos.clone(), new THREE.Vector3(), 0.24, 1.4, 8.0, '#ff9d2e');
+      const footOrigin = this.playerPos.clone().add(new THREE.Vector3(0, -3.0, 0));
+      this.spawnParticle('ring', footOrigin, new THREE.Vector3(0, -14, 0), 0.36, 2.2, 13.0, energyCol);
+      this.spawnParticle('ring', this.playerPos.clone(), new THREE.Vector3(0, -8, 0), 0.26, 1.5, 8.8, '#ff9d2e');
     }
 
-    // Continuous Turbo Afterburner Exhaust Trails (plasma sparks + amber booster rings!)
-    if (isBoosting || this.quickBoostTimer > 0 || jumpThrusting) {
+    // Continuous Turbo Afterburner & Foot-Thruster Exhaust Trails!
+    if (afterburnerEngaged || this.divePullupTimer > 0) {
       this.turboTrailTimer -= rawDt;
       if (this.turboTrailTimer <= 0) {
-        this.turboTrailTimer = this.quickBoostTimer > 0 ? 0.025 : isBoosting ? 0.042 : 0.075;
+        this.turboTrailTimer = this.quickBoostTimer > 0 ? 0.025 : afterburnerEngaged ? 0.042 : 0.055;
         const energyCol = this.currentLoadout.colors.energy;
         const backDir = this.playerVel.lengthSq() > 4 ? this.playerVel.clone().normalize().negate() : forward.clone().negate();
-        const exhaustOrigin = this.playerPos.clone().addScaledVector(backDir, 2.6);
+        const exhaustOrigin = this.divePullupTimer > 0
+          ? this.playerPos.clone().add(new THREE.Vector3(0, -2.9, 0))
+          : this.playerPos.clone().addScaledVector(backDir, 2.6);
         const jitter = new THREE.Vector3((Math.random() - 0.5) * 1.4, (Math.random() - 0.5) * 1.4, (Math.random() - 0.5) * 1.4);
-        const exhaustVel = backDir.clone().multiplyScalar(this.quickBoostTimer > 0 ? 55 : 32).add(jitter.clone().multiplyScalar(8));
-        // Vivid inner plasma spark
+        const exhaustVel = (this.divePullupTimer > 0 ? new THREE.Vector3(0, -34, 0) : backDir.clone().multiplyScalar(this.quickBoostTimer > 0 ? 55 : 34)).add(jitter.clone().multiplyScalar(8));
         this.spawnParticle(
           'spark',
           exhaustOrigin.clone().add(jitter),
           exhaustVel,
           this.quickBoostTimer > 0 ? 0.24 : 0.18,
-          this.quickBoostTimer > 0 ? 2.4 : 1.7,
+          this.quickBoostTimer > 0 ? 2.4 : 1.75,
           0.3,
-          Math.random() < 0.35 ? '#ff9d2e' : energyCol
+          Math.random() < 0.38 ? '#ff9d2e' : energyCol
         );
-        // Periodic supersonic turbo shock ring
-        if ((isBoosting || this.quickBoostTimer > 0) && Math.random() < 0.42) {
+        // Periodic supersonic turbo shock ring / high-G pull-up vapor cone
+        if ((afterburnerEngaged || this.divePullupTimer > 0) && Math.random() < 0.44) {
           this.spawnParticle(
             'ring',
             exhaustOrigin,
             backDir.clone().multiplyScalar(14),
-            0.22,
+            0.24,
             1.1,
-            this.quickBoostTimer > 0 ? 6.2 : 4.2,
-            Math.random() < 0.4 ? '#ffd23f' : energyCol
+            this.quickBoostTimer > 0 ? 6.2 : this.divePullupTimer > 0 ? 5.6 : 4.2,
+            this.divePullupTimer > 0 ? '#dce4ed' : Math.random() < 0.4 ? '#ffd23f' : energyCol
           );
         }
       }
@@ -1017,25 +1033,61 @@ export class RoboRealmEngine {
       }
       this.playerVel.lerp(desiredVel, Math.min(1, 12 * dt));
     } else if (isBoosting || jumpThrusting) {
-      // Active Thruster Flight (Boost Hover-Glide OR Vertical Jump-Jets — counteracts gravity!)
-      const targetSpeed = isBoosting ? this.playerStats.boostSpeed : this.playerStats.cruiseSpeed;
+      // Active Thruster Flight:
+      // - ECO Zone (0.08..0.65): 0 EN drain (+gentle regen), smooth hover & steady foot-thruster climb!
+      // - Afterburner Zone (>0.65) or Boost Hold: Drains EN for high-thrust turbo flight!
+      // - Fighter-Jet Pull-Up: Arrests downward momentum smoothly while converting dive speed into forward slingshot!
       if (isBoosting) {
         this.playerEn = Math.max(0, this.playerEn - 20 * dt);
-      } else {
-        this.playerEn = Math.max(0, this.playerEn - 9 * dt);
+      } else if (abClimbThrusting) {
+        const abRatio = Math.min(1, (inp.moveY - AFTERBURNER_GATE) / (1 - AFTERBURNER_GATE));
+        this.playerEn = Math.max(0, this.playerEn - (10 + abRatio * 9) * dt);
+      } else if (ecoThrusting) {
+        // Eco hover/climb burns ZERO energy and allows gentle capacitor recharge!
+        this.playerEn = Math.min(this.playerStats.maxEn, this.playerEn + this.playerStats.enRegen * 0.28 * dt);
       }
+
+      const targetSpeed = isBoosting
+        ? this.playerStats.boostSpeed
+        : abClimbThrusting
+          ? this.playerStats.boostSpeed * 0.88
+          : this.playerStats.cruiseSpeed;
 
       if (wantsMove) {
         const moveVec = new THREE.Vector3();
         moveVec.addScaledVector(isBoosting ? forward : flatForward, inp.moveZ);
         moveVec.addScaledVector(right, inp.moveX);
-        moveVec.y += inp.moveY * 1.05;
+        if (ecoThrusting && !isBoosting) {
+          // Smooth analog Eco climb scaling (gentle hover near center -> steady climb near 65% gate)
+          const ecoFrac = Math.min(1, (inp.moveY - 0.08) / (AFTERBURNER_GATE - 0.08));
+          moveVec.y += ecoFrac * 0.62;
+        } else {
+          moveVec.y += inp.moveY * 1.08;
+        }
         if (moveVec.lengthSq() > 0.001) moveVec.normalize();
         desiredVel.copy(moveVec).multiplyScalar(targetSpeed);
       } else if (isBoosting) {
         desiredVel.copy(forward).multiplyScalar(targetSpeed);
       }
-      this.playerVel.lerp(desiredVel, Math.min(1, 7.8 * dt));
+
+      if (this.divePullupTimer > 0) {
+        // FIGHTER-JET HIGH-G PULL-UP PHYSICS:
+        // Don't snap vertical velocity instantly! Fight downward inertia with progressive lift + foot retro-thrust,
+        // while converting downward dive kinetic energy into a forward horizontal speed slingshot!
+        const pullProg = 1 - this.divePullupTimer / Math.max(0.1, this.divePullupDuration);
+        const horizBlend = Math.min(1, (4.2 + pullProg * 4.5) * dt);
+        const vertArrestRate = isBoosting || abClimbThrusting ? 3.2 + pullProg * 5.8 : 2.2 + pullProg * 4.2;
+
+        // Dive-to-speed energy conversion (slingshot forward along nose direction during pull-up!)
+        const slingshotBoost = (1 - pullProg) * this.divePullupIntensity * 38;
+        desiredVel.addScaledVector(flatForward, slingshotBoost);
+
+        this.playerVel.x += (desiredVel.x - this.playerVel.x) * horizBlend;
+        this.playerVel.z += (desiredVel.z - this.playerVel.z) * horizBlend;
+        this.playerVel.y += (desiredVel.y - this.playerVel.y) * Math.min(1, vertArrestRate * dt);
+      } else {
+        this.playerVel.lerp(desiredVel, Math.min(1, (ecoThrusting && !isBoosting ? 5.6 : 7.8) * dt));
+      }
     } else {
       // THRUSTERS OFF -> REAL GRAVITY & FREE-FALL! (Rapid EN regeneration while falling!)
       this.playerEn = Math.min(this.playerStats.maxEn, this.playerEn + this.playerStats.enRegen * 1.15 * dt);
@@ -1113,6 +1165,7 @@ export class RoboRealmEngine {
       }
     }
 
+    if (landedOnDeck) this.divePullupTimer = 0;
     this.playerGrounded = landedOnDeck;
     this.playerFalling = !this.playerGrounded && !thrustersEngaged && this.playerVel.y < -6.5;
 
@@ -1162,6 +1215,13 @@ export class RoboRealmEngine {
           pitchRad: this.playerPitch,
           boosting: isBoosting,
           quickBoosting: this.quickBoostTimer > 0,
+          ecoThrusting: ecoThrusting && !isBoosting,
+          afterburnerClimb: abClimbThrusting,
+          pullupRatio:
+            this.divePullupTimer > 0
+              ? 1 - this.divePullupTimer / Math.max(0.1, this.divePullupDuration)
+              : 0,
+          pullupIntensity: this.divePullupIntensity,
           recoil: this.recoilBloom,
           meleeTimer: this.meleeSlashTimer,
           meleeDuration: this.meleeSlashDuration,

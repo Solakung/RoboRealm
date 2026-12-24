@@ -37,6 +37,7 @@ export class InputManager {
   private touchDown = false;
   private touchMoveX = 0;
   private touchMoveZ = 0;
+  private touchMoveY = 0;
   private autoFire = false;
 
   private pendingLookX = 0;
@@ -77,6 +78,7 @@ export class InputManager {
       this.touchDown = false;
       this.touchMoveX = 0;
       this.touchMoveZ = 0;
+      this.touchMoveY = 0;
       this.pendingLookX = 0;
       this.pendingLookY = 0;
       this.pendingLockToggle = false;
@@ -114,6 +116,17 @@ export class InputManager {
     const scaled = Math.min(1, (mag - deadzone) / (1 - deadzone));
     this.touchMoveX = Math.max(-1, Math.min(1, (x / mag) * scaled));
     this.touchMoveZ = Math.max(-1, Math.min(1, (z / mag) * scaled));
+  }
+
+  public setTouchAltitude(y: number): void {
+    const dz = 0.08;
+    if (Math.abs(y) < dz) {
+      this.touchMoveY = 0;
+      return;
+    }
+    const sign = y < 0 ? -1 : 1;
+    const scaled = Math.min(1, (Math.abs(y) - dz) / (1 - dz));
+    this.touchMoveY = sign * scaled;
   }
 
   public addTouchLook(dx: number, dy: number): void {
@@ -235,7 +248,7 @@ export class InputManager {
   public poll(dt: number): InputState {
     let moveX = this.touchMoveX;
     let moveZ = this.touchMoveZ;
-    let moveY = (this.touchUp ? 1 : 0) - (this.touchDown ? 1 : 0);
+    let moveY = this.touchMoveY + (this.touchUp ? 1 : 0) - (this.touchDown ? 1 : 0);
 
     if (this.keys.has('KeyD')) moveX += 1;
     if (this.keys.has('KeyA')) moveX -= 1;

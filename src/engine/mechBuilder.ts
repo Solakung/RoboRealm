@@ -27,6 +27,7 @@ export interface MechRig {
   leftWingPivot: THREE.Group;
   rightWingPivot: THREE.Group;
   thrusterFlames: THREE.Mesh[];
+  footThrusterFlames: THREE.Mesh[];
   meleeBlade: THREE.Mesh;
   muzzlePoint: THREE.Object3D;
   missilePointL: THREE.Object3D;
@@ -45,6 +46,10 @@ export interface MechAnimParams {
   pitchRad: number;
   boosting: boolean;
   quickBoosting: boolean;
+  ecoThrusting?: boolean;
+  afterburnerClimb?: boolean;
+  pullupRatio?: number; // 0..1 fighter-jet high-G dive pull-up arc
+  pullupIntensity?: number; // 0..1 intensity from entry dive speed
   falling?: boolean;
   velY?: number;
   landingRatio?: number; // 0..1 touchdown knee-bend crouch shock absorber
@@ -325,7 +330,43 @@ export function buildValkyrieMech(spec: MechStyleSpec): MechRig {
   meleeBlade.visible = false;
   leftArm.elbow.add(meleeBlade);
 
-  // --- ARTICULATED LEGS (Hip -> Thigh -> Knee -> Shin -> Ankle -> Foot) ---
+  // Shared Multi-Layer Turbo Jet Materials (for Backpack + Foot/Calf Vernier Thrusters!)
+  const thrusterFlames: THREE.Mesh[] = [];
+  const footThrusterFlames: THREE.Mesh[] = [];
+  const outerJetMat = new THREE.MeshBasicMaterial({
+    color: spec.colors.energy,
+    transparent: true,
+    opacity: 0.72,
+  });
+  const coreJetMat = new THREE.MeshBasicMaterial({
+    color: '#ffffff',
+    transparent: true,
+    opacity: 0.95,
+  });
+  const afterburnerHaloMat = new THREE.MeshBasicMaterial({
+    color: '#ff9d2e',
+    transparent: true,
+    opacity: 0.48,
+  });
+
+  const makeFootJetCone = (scale: number): THREE.Mesh => {
+    const outerGeo = new THREE.ConeGeometry(0.26 * scale, 1.85 * scale, 6);
+    outerGeo.translate(0, 0.92 * scale, 0);
+    const flame = new THREE.Mesh(outerGeo, outerJetMat);
+
+    const coreGeo = new THREE.ConeGeometry(0.12 * scale, 1.25 * scale, 5);
+    coreGeo.translate(0, 0.62 * scale, 0);
+    flame.add(new THREE.Mesh(coreGeo, coreJetMat));
+
+    const haloGeo = new THREE.ConeGeometry(0.34 * scale, 0.66 * scale, 6);
+    haloGeo.translate(0, 0.33 * scale, 0);
+    flame.add(new THREE.Mesh(haloGeo, afterburnerHaloMat));
+
+    flame.visible = false;
+    return flame;
+  };
+
+  // --- ARTICULATED LEGS (Hip -> Thigh -> Knee -> Shin -> Ankle -> Foot + Sole/Calf Thrusters!) ---
   const buildArticulatedLeg = (side: -1 | 1): LimbRig => {
     const hip = new THREE.Group();
     hip.position.set(side * 0.68, -1.04, 0); // Clear lateral stance spacing!
@@ -353,8 +394,15 @@ export function buildValkyrieMech(spec: MechStyleSpec): MechRig {
     const shinD = spec.legsStyle === 2 ? 1.05 : 0.8;
     const shin = box(shinW, 1.38, shinD, secondaryMat, 0, -0.76, 0.04);
     knee.add(shin);
-    // Calf vernier thruster
+
+    // Calf vernier thruster + glowing nozzle + jet cone angled down-back
     knee.add(box(0.36, 0.46, 0.36, frameMat, 0, -0.64, shinD * 0.58));
+    knee.add(box(0.24, 0.12, 0.24, glowMat, 0, -0.88, shinD * 0.62));
+    const calfFlame = makeFootJetCone(0.72);
+    calfFlame.rotation.x = Math.PI * 0.78;
+    calfFlame.position.set(0, -0.88, shinD * 0.64);
+    knee.add(calfFlame);
+    footThrusterFlames.push(calfFlame);
 
     // Ankle pivot
     const ankle = new THREE.Group();
@@ -366,6 +414,15 @@ export function buildValkyrieMech(spec: MechStyleSpec): MechRig {
     const footL = spec.legsStyle === 2 ? 1.52 : 1.32;
     ankle.add(box(footW, 0.36, footL, frameMat, 0, -0.22, -0.22));
     ankle.add(box(footW * 0.86, 0.22, footL * 0.55, primaryMat, 0, -0.08, -0.35));
+
+    // Foot Sole Thruster Nozzle (Iron Man / Gundam Hover & High-G Retro-Braking!)
+    ankle.add(box(footW * 0.52, 0.14, footL * 0.44, frameMat, 0, -0.42, -0.14));
+    ankle.add(box(footW * 0.36, 0.08, footL * 0.3, glowMat, 0, -0.49, -0.14));
+    const soleFlame = makeFootJetCone(1.0);
+    soleFlame.rotation.x = Math.PI; // Points straight down out of the foot sole
+    soleFlame.position.set(0, -0.48, -0.14);
+    ankle.add(soleFlame);
+    footThrusterFlames.push(soleFlame);
 
     return { hip, knee, ankle };
   };
@@ -385,23 +442,6 @@ export function buildValkyrieMech(spec: MechStyleSpec): MechRig {
   const rightWingPivot = new THREE.Group();
   rightWingPivot.position.set(0.68, 0.15, 0.22);
   wings.add(leftWingPivot, rightWingPivot);
-
-  const thrusterFlames: THREE.Mesh[] = [];
-  const outerJetMat = new THREE.MeshBasicMaterial({
-    color: spec.colors.energy,
-    transparent: true,
-    opacity: 0.72,
-  });
-  const coreJetMat = new THREE.MeshBasicMaterial({
-    color: '#ffffff',
-    transparent: true,
-    opacity: 0.95,
-  });
-  const afterburnerHaloMat = new THREE.MeshBasicMaterial({
-    color: '#ff9d2e',
-    transparent: true,
-    opacity: 0.48,
-  });
 
   const addThruster = (parent: THREE.Object3D, x: number, y: number, z: number, scale = 1) => {
     // Armored vernier nozzle housing + glowing inner ring
@@ -520,6 +560,7 @@ export function buildValkyrieMech(spec: MechStyleSpec): MechRig {
     leftWingPivot,
     rightWingPivot,
     thrusterFlames,
+    footThrusterFlames,
     meleeBlade,
     muzzlePoint,
     missilePointL,
@@ -568,7 +609,11 @@ export function animateMechRig(rig: MechRig, p: MechAnimParams, dt: number): voi
     rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, -0.12 - breath * 0.04, s);
 
     for (const flame of rig.thrusterFlames) {
+      flame.visible = true;
       flame.scale.set(0.55, 0.45 + Math.sin(t * 20) * 0.12, 0.55);
+    }
+    for (const fFlame of rig.footThrusterFlames) {
+      fFlame.visible = false;
     }
     return;
   }
@@ -602,7 +647,13 @@ export function animateMechRig(rig: MechRig, p: MechAnimParams, dt: number): voi
 
     for (const flame of rig.thrusterFlames) {
       const pulse = 1.15 + Math.sin(t * 28) * 0.3;
+      flame.visible = true;
       flame.scale.set(1.0, pulse * 1.45, 1.0);
+    }
+    for (const fFlame of rig.footThrusterFlames) {
+      const pulse = 0.85 + Math.sin(t * 30) * 0.18;
+      fFlame.visible = true;
+      fFlame.scale.set(0.85, pulse, 0.85);
     }
     return;
   }
@@ -691,8 +742,11 @@ export function animateMechRig(rig: MechRig, p: MechAnimParams, dt: number): voi
   const landCrouch = Math.max(0, Math.min(1, p.landingRatio ?? 0));
   const vy = p.velY ?? 0;
   const isBoostingOrDash = p.boosting || p.quickBoosting;
-  const isClimbing = !p.grounded && !isBoostingOrDash && (p.moveLocalY > 0.08 || vy > 10);
-  const isFalling = (Boolean(p.falling) || (!p.grounded && !isBoostingOrDash && vy < -4.5));
+  const pullupProg = p.pullupRatio ?? 0;
+  const pullupPower = Math.max(0.35, p.pullupIntensity ?? 0.7);
+  const isPullingUp = !p.grounded && pullupProg > 0.001 && pullupProg < 0.995;
+  const isClimbing = !p.grounded && !isPullingUp && !isBoostingOrDash && (p.moveLocalY > 0.08 || vy > 10);
+  const isFalling = !isPullingUp && (Boolean(p.falling) || (!p.grounded && !isBoostingOrDash && !p.ecoThrusting && vy < -4.5));
   const isFastDive = isFalling && p.moveLocalY < -0.1;
   const isWalking = p.grounded && !isBoostingOrDash && horizInput > 0.08 && landCrouch < 0.35;
 
@@ -742,6 +796,55 @@ export function animateMechRig(rig: MechRig, p: MechAnimParams, dt: number): voi
 
     rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, 0.22 + sinL * 0.06, s);
     rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, -0.22 - sinL * 0.06, s);
+  } else if (isPullingUp) {
+    // FIGHTER-JET HIGH-G PULL-UP RECOVERY ARC (No instant snap!)
+    // Stage 1 (0..0.48): Sweeps nose up out of head-first dive, swings feet forward to fire sole retro-thrusters, flares wings as airbrakes!
+    // Stage 2 (0.48..1.0): Levels out from high-G flare into sleek forward jet-flight!
+    const bank = -p.moveLocalX * 0.45;
+    if (pullupProg < 0.48) {
+      const k = easeInOutQuad(pullupProg / 0.48);
+      // Smooth aerodynamic pitch-up curve from dive (-1.45) up into a dramatic Cobra high-G flare (+0.32)
+      const targetPitch = lerp(-1.35 * pullupPower, 0.32 * pullupPower, k);
+      rig.body.position.y = lerp(rig.body.position.y, -0.25 * (1 - k), s);
+      rig.body.rotation.x = lerp(rig.body.rotation.x, targetPitch, s * 0.65);
+      rig.body.rotation.z = lerp(rig.body.rotation.z, bank, s * 0.9);
+      rig.torso.rotation.x = lerp(rig.torso.rotation.x, 0.24 * k, s * 0.85);
+      rig.torso.rotation.y = lerp(rig.torso.rotation.y, -p.moveLocalX * 0.2, s);
+
+      // Legs swing forward beneath mech so foot sole thrusters blast directly into the fall vector!
+      rig.leftLeg.hip.rotation.set(lerp(rig.leftLeg.hip.rotation.x, 0.78, s * 0.95), 0, lerp(rig.leftLeg.hip.rotation.z, -0.18, s));
+      rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, -0.52, s * 0.95);
+      rig.leftLeg.ankle.rotation.x = lerp(rig.leftLeg.ankle.rotation.x, -0.28, s * 0.95);
+
+      rig.rightLeg.hip.rotation.set(lerp(rig.rightLeg.hip.rotation.x, 0.56, s * 0.95), 0, lerp(rig.rightLeg.hip.rotation.z, 0.18, s));
+      rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, -0.44, s * 0.95);
+      rig.rightLeg.ankle.rotation.x = lerp(rig.rightLeg.ankle.rotation.x, -0.24, s * 0.95);
+
+      // Wings flare wide open as aerodynamic airbrake / high-G lift flaps
+      rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, -0.76, s * 1.1);
+      rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, 0.76, s * 1.1);
+    } else {
+      const k = easeOutCubic((pullupProg - 0.48) / 0.52);
+      const targetPitch = lerp(0.32 * pullupPower, -0.48 + p.pitchRad * 0.38, k);
+      rig.body.position.y = lerp(rig.body.position.y, 0.08 * Math.sin(k * Math.PI), s);
+      rig.body.rotation.x = lerp(rig.body.rotation.x, targetPitch, s * 0.85);
+      rig.body.rotation.z = lerp(rig.body.rotation.z, bank, s);
+      rig.torso.rotation.x = lerp(rig.torso.rotation.x, lerp(0.2, -0.18, k), s);
+      rig.torso.rotation.y = lerp(rig.torso.rotation.y, -p.moveLocalX * 0.24, s);
+
+      // Legs transition smoothly from braking stance back into aerodynamic jet stream
+      rig.leftLeg.hip.rotation.set(lerp(rig.leftLeg.hip.rotation.x, lerp(0.65, -0.35, k), s), 0, lerp(rig.leftLeg.hip.rotation.z, -0.14, s));
+      rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, lerp(-0.52, -0.78, k), s);
+      rig.leftLeg.ankle.rotation.x = lerp(rig.leftLeg.ankle.rotation.x, -0.62, s);
+
+      rig.rightLeg.hip.rotation.set(lerp(rig.rightLeg.hip.rotation.x, lerp(0.45, -0.52, k), s), 0, lerp(rig.rightLeg.hip.rotation.z, 0.14, s));
+      rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, lerp(-0.44, -0.68, k), s);
+      rig.rightLeg.ankle.rotation.x = lerp(rig.rightLeg.ankle.rotation.x, -0.65, s);
+
+      // Wings sweep from airbrake into sleek high-speed delta
+      rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, lerp(-0.72, -0.34, k), s);
+      rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, lerp(0.72, 0.34, k), s);
+    }
   } else if (isClimbing) {
     // Heroic Vertical Jet-Climb / Rising Ascent Posture (Iron Man / Gundam Ascent!)
     const climbTilt = Math.min(1, Math.max(0.2, vy / 38));
@@ -796,8 +899,8 @@ export function animateMechRig(rig: MechRig, p: MechAnimParams, dt: number): voi
     const leanFwd = p.quickBoosting ? -0.68 : -0.52 - Math.max(0, p.moveLocalZ) * 0.18;
 
     rig.body.position.y = lerp(rig.body.position.y, Math.sin(t * 14) * 0.06, s);
-    // Extra-fast recovery lerp so flipping upright out of a head-first dive feels razor-sharp!
-    rig.body.rotation.x = lerp(rig.body.rotation.x, leanFwd + p.pitchRad * 0.42, s * 1.85);
+    // Smooth jet-fighter aerodynamic pitch transition
+    rig.body.rotation.x = lerp(rig.body.rotation.x, leanFwd + p.pitchRad * 0.42, s * 0.95);
     rig.body.rotation.z = lerp(rig.body.rotation.z, bank, s * 1.4);
     rig.torso.rotation.x = lerp(rig.torso.rotation.x, -0.2, s * 1.4);
     rig.torso.rotation.y = lerp(rig.torso.rotation.y, -p.moveLocalX * 0.26, s * 1.4);
@@ -1005,28 +1108,67 @@ export function animateMechRig(rig: MechRig, p: MechAnimParams, dt: number): voi
     rig.leftArm.elbow.rotation.x = lerp(rig.leftArm.elbow.rotation.x, isBoostingOrDash ? 0.34 : isWalking ? 0.62 : 0.48, s);
   }
 
-  // Roaring Multi-Layer Turbo Afterburner Plumes with high-frequency jet flicker!
-  const activeThrust = p.quickBoosting || p.boosting || p.moveLocalY > 0.08;
+  // Roaring Multi-Layer Turbo Afterburner Plumes (Backpack + Foot Sole/Calf Verniers!)
+  const abClimb = Boolean(p.afterburnerClimb);
+  const ecoHover = Boolean(p.ecoThrusting);
+  const activeThrust = p.quickBoosting || p.boosting || abClimb || ecoHover || isPullingUp;
   const flicker = Math.sin(t * 58) * 0.24 + Math.cos(t * 92) * 0.12;
+
   const flameScale = p.quickBoosting
     ? 3.25 + flicker * 1.4
-    : p.boosting
-      ? 2.25 + flicker
-      : p.moveLocalY > 0.08
-        ? 1.55 + flicker * 0.7
-        : isFalling || p.grounded
-          ? 0.04
-          : 0.68 + flicker * 0.3;
+    : p.boosting || abClimb
+      ? 2.35 + flicker
+      : isPullingUp
+        ? 1.95 + flicker * 0.9
+        : ecoHover
+          ? 0.92 + flicker * 0.32
+          : isFalling || p.grounded
+            ? 0.04
+            : 0.58 + flicker * 0.22;
+
   const flameW = p.quickBoosting
     ? 1.42 + flicker * 0.25
-    : p.boosting
-      ? 1.18 + flicker * 0.18
-      : activeThrust
-        ? 0.96
-        : 0.42;
+    : p.boosting || abClimb
+      ? 1.2 + flicker * 0.18
+      : isPullingUp
+        ? 1.12 + flicker * 0.15
+        : ecoHover
+          ? 0.78
+          : 0.42;
+
   for (const flame of rig.thrusterFlames) {
     flame.visible = flameScale > 0.08;
     flame.scale.set(flameW, Math.max(0.05, flameScale), flameW);
+  }
+
+  // Foot Sole & Calf Vernier Thrusters:
+  // - Blazing MAX retro-thrust during Fighter-Jet High-G Dive Pull-Up!
+  // - Strong roaring plumes during Afterburner Climb & Quick Boost
+  // - Clean steady hover-stabilizer jets during ECO Climb (zero EN drain!)
+  // - Off when grounded or free-falling head-first
+  const footScale = isPullingUp
+    ? (pullupProg < 0.55 ? 2.65 : 1.75) + flicker * 1.1
+    : abClimb || p.quickBoosting
+      ? 2.25 + flicker * 0.95
+      : p.boosting
+        ? 1.55 + flicker * 0.6
+        : ecoHover
+          ? 1.05 + Math.min(0.45, Math.max(0, p.moveLocalY) * 0.7) + flicker * 0.3
+          : isFalling || p.grounded
+            ? 0.02
+            : 0.52 + flicker * 0.18;
+
+  const footW = isPullingUp || abClimb || p.quickBoosting
+    ? 1.28 + flicker * 0.2
+    : p.boosting
+      ? 1.02 + flicker * 0.12
+      : activeThrust
+        ? 0.85
+        : 0.46;
+
+  for (const fFlame of rig.footThrusterFlames) {
+    fFlame.visible = footScale > 0.08;
+    fFlame.scale.set(footW, Math.max(0.04, footScale), footW);
   }
 }
 

@@ -43,7 +43,13 @@ export class TouchControlsUI {
       </div>
 
       <div class="touch-btn-pad">
-        <button id="tbtn-up" class="touch-px-btn alt-up">UP</button>
+        <div id="touch-thruster" class="touch-thruster-rail" aria-label="Altitude Thruster Lever">
+          <div class="thruster-zone-ab">AB</div>
+          <div class="thruster-detent"></div>
+          <div class="thruster-center-mark"></div>
+          <div id="touch-thruster-fill" class="thruster-fill"></div>
+          <div id="touch-thruster-knob" class="thruster-knob"><span>THR</span></div>
+        </div>
         <button id="tbtn-over" class="touch-px-btn over">OVR</button>
         <button id="tbtn-missile" class="touch-px-btn missile">MSL</button>
         <button id="tbtn-blade" class="touch-px-btn blade">BLD</button>
@@ -232,83 +238,114 @@ export class TouchControlsUI {
     bindHold('tbtn-fire', 'fire', true);
     bindHold('tbtn-missile', 'missile', true);
 
-    // Smart Right-Side Altitude Button: Hold = Fly Up (UP), Swipe Down >= 22px = Fast Dive (DN)!
-    const upEl = this.container.querySelector('#tbtn-up') as HTMLElement;
-    let upTouchId: number | null = null;
-    let upStartY = 0;
-    let isDiving = false;
+    // Fighter-Jet / Drone Vertical Thruster Lever with Afterburner Detent Gate (0.65)!
+    // - Up 0.08..0.65 => ECO Hover/Climb (0 EN drain, Cyan)
+    // - Up > 0.65..1.0 => AB! Afterburner Boost Climb (drains EN, Amber/Orange)
+    // - Down -0.08..-1.0 => Aerodynamic Dive (0 EN drain, Crimson)
+    // - Release => Spring-returns smoothly to center (0)
+    const thrusterRail = this.container.querySelector('#touch-thruster') as HTMLElement;
+    const thrusterKnob = this.container.querySelector('#touch-thruster-knob') as HTMLElement;
+    const thrusterFill = this.container.querySelector('#touch-thruster-fill') as HTMLElement;
+    const thrusterLabel = thrusterKnob.querySelector('span') as HTMLElement;
+    let thrusterTouchId: number | null = null;
 
-    const setAltState = (upOn: boolean, downOn: boolean) => {
-      this.input.setTouchButton('up', upOn);
-      this.input.setTouchButton('down', downOn);
-      isDiving = downOn;
-      upEl.classList.toggle('diving', downOn);
-      upEl.textContent = downOn ? 'DN' : 'UP';
+    const applyThrusterVal = (rawVal: number) => {
+      const clamped = Math.max(-1, Math.min(1, rawVal));
+      this.input.setTouchAltitude(clamped);
+
+      const railH = thrusterRail.clientHeight || 118;
+      const halfTravel = (railH - 28) * 0.5;
+      const offsetY = -clamped * halfTravel;
+      thrusterKnob.style.transform = `translateY(${Math.round(offsetY)}px)`;
+
+      // Visual fill bar from center outward
+      if (clamped > 0.05) {
+        thrusterFill.style.bottom = '50%';
+        thrusterFill.style.top = 'auto';
+        thrusterFill.style.height = `${Math.round(clamped * 46)}%`;
+      } else if (clamped < -0.05) {
+        thrusterFill.style.top = '50%';
+        thrusterFill.style.bottom = 'auto';
+        thrusterFill.style.height = `${Math.round(-clamped * 46)}%`;
+      } else {
+        thrusterFill.style.height = '0%';
+      }
+
+      const isAB = clamped > 0.65;
+      const isEco = clamped > 0.08 && !isAB;
+      const isDive = clamped < -0.08;
+      thrusterRail.classList.toggle('zone-ab', isAB);
+      thrusterRail.classList.toggle('zone-eco', isEco);
+      thrusterRail.classList.toggle('zone-dive', isDive);
+
+      if (isAB) thrusterLabel.textContent = 'AB!';
+      else if (isEco) thrusterLabel.textContent = 'ECO';
+      else if (isDive) thrusterLabel.textContent = 'DIV';
+      else thrusterLabel.textContent = 'THR';
     };
 
-    upEl.addEventListener('touchstart', (e) => {
+    const updateThrusterFromClientY = (clientY: number) => {
+      const rect = thrusterRail.getBoundingClientRect();
+      const centerY = rect.top + rect.height * 0.5;
+      const halfSpan = Math.max(20, (rect.height - 24) * 0.5);
+      const val = (centerY - clientY) / halfSpan;
+      applyThrusterVal(val);
+    };
+
+    const resetThruster = () => {
+      thrusterRail.classList.remove('active');
+      applyThrusterVal(0);
+    };
+
+    thrusterRail.addEventListener('touchstart', (e) => {
       e.preventDefault();
-      if (upTouchId === null && e.changedTouches.length > 0) {
+      if (thrusterTouchId === null && e.changedTouches.length > 0) {
         const t = e.changedTouches[0];
-        upTouchId = t.identifier;
-        upStartY = t.clientY;
-        upEl.classList.add('pressed');
-        setAltState(true, false);
+        thrusterTouchId = t.identifier;
+        thrusterRail.classList.add('active');
+        updateThrusterFromClientY(t.clientY);
       }
     }, { passive: false });
 
-    upEl.addEventListener('touchmove', (e) => {
-      if (upTouchId === null) return;
+    thrusterRail.addEventListener('touchmove', (e) => {
+      if (thrusterTouchId === null) return;
       e.preventDefault();
       for (let i = 0; i < e.changedTouches.length; i++) {
         const t = e.changedTouches[i];
-        if (t.identifier === upTouchId) {
-          const dy = t.clientY - upStartY;
-          if (!isDiving && dy > 22) {
-            setAltState(false, true);
-          } else if (isDiving && dy <= 14) {
-            setAltState(true, false);
-          }
+        if (t.identifier === thrusterTouchId) {
+          updateThrusterFromClientY(t.clientY);
         }
       }
     }, { passive: false });
 
-    const endAltTouch = (e: TouchEvent) => {
+    const endThrusterTouch = (e: TouchEvent) => {
       e.preventDefault();
       for (let i = 0; i < e.changedTouches.length; i++) {
-        if (e.changedTouches[i].identifier === upTouchId) {
-          upTouchId = null;
-          upEl.classList.remove('pressed');
-          setAltState(false, false);
+        if (e.changedTouches[i].identifier === thrusterTouchId) {
+          thrusterTouchId = null;
+          resetThruster();
         }
       }
     };
-    upEl.addEventListener('touchend', endAltTouch, { passive: false });
-    upEl.addEventListener('touchcancel', endAltTouch, { passive: false });
+    thrusterRail.addEventListener('touchend', endThrusterTouch, { passive: false });
+    thrusterRail.addEventListener('touchcancel', endThrusterTouch, { passive: false });
 
-    let upMouseDown = false;
-    upEl.addEventListener('mousedown', (e) => {
+    let thrusterMouseDown = false;
+    thrusterRail.addEventListener('mousedown', (e) => {
       e.preventDefault();
-      upMouseDown = true;
-      upStartY = e.clientY;
-      upEl.classList.add('pressed');
-      setAltState(true, false);
+      thrusterMouseDown = true;
+      thrusterRail.classList.add('active');
+      updateThrusterFromClientY(e.clientY);
     });
-    upEl.addEventListener('mousemove', (e) => {
-      if (!upMouseDown) return;
-      const dy = e.clientY - upStartY;
-      if (!isDiving && dy > 22) setAltState(false, true);
-      else if (isDiving && dy <= 14) setAltState(true, false);
+    window.addEventListener('mousemove', (e) => {
+      if (!thrusterMouseDown) return;
+      updateThrusterFromClientY(e.clientY);
     });
-    const endAltMouse = (e: MouseEvent) => {
-      if (!upMouseDown) return;
-      e.preventDefault();
-      upMouseDown = false;
-      upEl.classList.remove('pressed');
-      setAltState(false, false);
-    };
-    upEl.addEventListener('mouseup', endAltMouse);
-    upEl.addEventListener('mouseleave', endAltMouse);
+    window.addEventListener('mouseup', () => {
+      if (!thrusterMouseDown) return;
+      thrusterMouseDown = false;
+      resetThruster();
+    });
 
     // Merged DASH / BOOST Button (Genshin Sprint/Dash style: Tap = Quick Dash, Hold >= 150ms = Boost + Drag Aim!)
     const boostEl = this.container.querySelector('#tbtn-boost') as HTMLElement;
