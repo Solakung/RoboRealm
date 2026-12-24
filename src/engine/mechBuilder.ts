@@ -387,11 +387,46 @@ export function buildValkyrieMech(spec: MechStyleSpec): MechRig {
   wings.add(leftWingPivot, rightWingPivot);
 
   const thrusterFlames: THREE.Mesh[] = [];
+  const outerJetMat = new THREE.MeshBasicMaterial({
+    color: spec.colors.energy,
+    transparent: true,
+    opacity: 0.72,
+  });
+  const coreJetMat = new THREE.MeshBasicMaterial({
+    color: '#ffffff',
+    transparent: true,
+    opacity: 0.95,
+  });
+  const afterburnerHaloMat = new THREE.MeshBasicMaterial({
+    color: '#ff9d2e',
+    transparent: true,
+    opacity: 0.48,
+  });
+
   const addThruster = (parent: THREE.Object3D, x: number, y: number, z: number, scale = 1) => {
-    parent.add(box(0.44 * scale, 0.44 * scale, 0.52 * scale, frameMat, x, y, z));
-    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.24 * scale, 1.45 * scale, 4), glowMat);
+    // Armored vernier nozzle housing + glowing inner ring
+    parent.add(box(0.46 * scale, 0.46 * scale, 0.54 * scale, frameMat, x, y, z));
+    parent.add(box(0.32 * scale, 0.32 * scale, 0.1 * scale, glowMat, x, y, z + 0.28 * scale));
+
+    // Outer plasma jet cone anchored cleanly at the nozzle exit so scaling stretches outward!
+    const outerGeo = new THREE.ConeGeometry(0.32 * scale, 2.25 * scale, 6);
+    outerGeo.translate(0, 1.12 * scale, 0);
+    const flame = new THREE.Mesh(outerGeo, outerJetMat);
     flame.rotation.x = Math.PI * 0.5;
-    flame.position.set(x, y, z + 0.85 * scale);
+    flame.position.set(x, y, z + 0.28 * scale);
+
+    // White-hot inner Mach core
+    const coreGeo = new THREE.ConeGeometry(0.15 * scale, 1.55 * scale, 5);
+    coreGeo.translate(0, 0.78 * scale, 0);
+    const coreMesh = new THREE.Mesh(coreGeo, coreJetMat);
+    flame.add(coreMesh);
+
+    // Amber-orange turbo afterburner shock diamond near nozzle
+    const haloGeo = new THREE.ConeGeometry(0.42 * scale, 0.88 * scale, 6);
+    haloGeo.translate(0, 0.44 * scale, 0);
+    const haloMesh = new THREE.Mesh(haloGeo, afterburnerHaloMat);
+    flame.add(haloMesh);
+
     parent.add(flame);
     thrusterFlames.push(flame);
   };
@@ -651,151 +686,191 @@ export function animateMechRig(rig: MechRig, p: MechAnimParams, dt: number): voi
     rig.meleeBlade.scale.set(1, 1, 1);
   }
 
-  // 3. ACTIVE COMBAT: WALK CYCLE vs FALLING vs AERIAL HOVER vs HIGH-SPEED BOOST
+  // 3. ACTIVE COMBAT: LANDING / WALK / VERTICAL CLIMB / APEX-TO-HEADFIRST DIVE / TURBO BOOST / HOVER
   const horizInput = Math.hypot(p.moveLocalX, p.moveLocalZ);
   const landCrouch = Math.max(0, Math.min(1, p.landingRatio ?? 0));
-  const isFalling = Boolean(p.falling) && !p.grounded && !p.boosting && !p.quickBoosting;
-  const isWalking = p.grounded && !p.boosting && !p.quickBoosting && horizInput > 0.08 && landCrouch < 0.35;
+  const vy = p.velY ?? 0;
+  const isBoostingOrDash = p.boosting || p.quickBoosting;
+  const isClimbing = !p.grounded && !isBoostingOrDash && (p.moveLocalY > 0.08 || vy > 10);
+  const isFalling = (Boolean(p.falling) || (!p.grounded && !isBoostingOrDash && vy < -4.5));
+  const isFastDive = isFalling && p.moveLocalY < -0.1;
+  const isWalking = p.grounded && !isBoostingOrDash && horizInput > 0.08 && landCrouch < 0.35;
 
   if (landCrouch > 0.05 && p.grounded) {
-    // Crisp mechanical landing shock-absorber crouch!
-    rig.body.position.y = lerp(rig.body.position.y, -0.82 * landCrouch, s * 1.5);
-    rig.body.rotation.x = lerp(rig.body.rotation.x, -0.22 * landCrouch, s * 1.4);
-    rig.body.rotation.z = lerp(rig.body.rotation.z, 0, s);
-    rig.torso.rotation.x = lerp(rig.torso.rotation.x, -0.25 * landCrouch, s * 1.4);
-    rig.torso.rotation.y = lerp(rig.torso.rotation.y, 0, s);
+    // 3-Point Superhero Heavy Landing Crouch!
+    rig.body.position.y = lerp(rig.body.position.y, -0.95 * landCrouch, s * 1.6);
+    rig.body.rotation.x = lerp(rig.body.rotation.x, -0.34 * landCrouch, s * 1.5);
+    rig.body.rotation.z = lerp(rig.body.rotation.z, 0.08 * landCrouch, s);
+    rig.torso.rotation.x = lerp(rig.torso.rotation.x, -0.32 * landCrouch, s * 1.5);
+    rig.torso.rotation.y = lerp(rig.torso.rotation.y, 0.24 * landCrouch, s);
 
-    rig.leftLeg.hip.rotation.set(lerp(rig.leftLeg.hip.rotation.x, 0.78 * landCrouch, s * 1.5), 0, lerp(rig.leftLeg.hip.rotation.z, -0.18, s));
-    rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, -1.28 * landCrouch - 0.14, s * 1.5);
-    rig.leftLeg.ankle.rotation.x = lerp(rig.leftLeg.ankle.rotation.x, 0.52 * landCrouch, s * 1.5);
+    rig.leftLeg.hip.rotation.set(lerp(rig.leftLeg.hip.rotation.x, 0.92 * landCrouch, s * 1.6), 0, lerp(rig.leftLeg.hip.rotation.z, -0.22, s));
+    rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, -1.42 * landCrouch - 0.14, s * 1.6);
+    rig.leftLeg.ankle.rotation.x = lerp(rig.leftLeg.ankle.rotation.x, 0.58 * landCrouch, s * 1.6);
 
-    rig.rightLeg.hip.rotation.set(lerp(rig.rightLeg.hip.rotation.x, 0.68 * landCrouch, s * 1.5), 0, lerp(rig.rightLeg.hip.rotation.z, 0.18, s));
-    rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, -1.18 * landCrouch - 0.14, s * 1.5);
-    rig.rightLeg.ankle.rotation.x = lerp(rig.rightLeg.ankle.rotation.x, 0.48 * landCrouch, s * 1.5);
+    rig.rightLeg.hip.rotation.set(lerp(rig.rightLeg.hip.rotation.x, 0.45 * landCrouch, s * 1.6), 0, lerp(rig.rightLeg.hip.rotation.z, 0.26, s));
+    rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, -1.12 * landCrouch - 0.14, s * 1.6);
+    rig.rightLeg.ankle.rotation.x = lerp(rig.rightLeg.ankle.rotation.x, 0.48 * landCrouch, s * 1.6);
 
-    rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, 0.32, s);
-    rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, -0.32, s);
+    rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, -0.52, s);
+    rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, 0.52, s);
   } else if (isWalking) {
-    // Crisp bipedal mecha walk/run stride cycle!
-    rig.animPhase += dt * (7.5 + p.speedRatio * 5.0);
+    // Dynamic bipedal mecha sprint/walk stride with torso counter-twist
+    rig.animPhase += dt * (8.0 + p.speedRatio * 5.2);
     const ph = rig.animPhase;
     const sinL = Math.sin(ph);
     const sinR = Math.sin(ph + Math.PI);
     const liftL = Math.max(0, Math.cos(ph));
     const liftR = Math.max(0, Math.cos(ph + Math.PI));
 
-    rig.body.position.y = lerp(rig.body.position.y, Math.abs(Math.sin(ph)) * 0.32, s);
-    rig.body.rotation.x = lerp(rig.body.rotation.x, -p.moveLocalZ * 0.16, s);
-    rig.body.rotation.z = lerp(rig.body.rotation.z, -p.moveLocalX * 0.18 + Math.sin(ph) * 0.04, s);
+    rig.body.position.y = lerp(rig.body.position.y, Math.abs(Math.sin(ph)) * 0.36, s);
+    rig.body.rotation.x = lerp(rig.body.rotation.x, -p.moveLocalZ * 0.22, s);
+    rig.body.rotation.z = lerp(rig.body.rotation.z, -p.moveLocalX * 0.24 + Math.sin(ph) * 0.05, s);
 
-    rig.torso.rotation.y = lerp(rig.torso.rotation.y, -sinL * 0.14, s);
-    rig.torso.rotation.x = lerp(rig.torso.rotation.x, -0.08, s);
+    rig.torso.rotation.y = lerp(rig.torso.rotation.y, -sinL * 0.18 - p.moveLocalX * 0.12, s);
+    rig.torso.rotation.x = lerp(rig.torso.rotation.x, -0.12, s);
 
-    rig.leftLeg.hip.rotation.x = lerp(rig.leftLeg.hip.rotation.x, sinL * 0.65, s);
-    rig.leftLeg.hip.rotation.z = lerp(rig.leftLeg.hip.rotation.z, -0.05, s);
-    rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, -0.15 - liftL * 0.85, s);
-    rig.leftLeg.ankle.rotation.x = lerp(rig.leftLeg.ankle.rotation.x, -sinL * 0.25 + liftL * 0.35, s);
+    rig.leftLeg.hip.rotation.x = lerp(rig.leftLeg.hip.rotation.x, sinL * 0.72, s);
+    rig.leftLeg.hip.rotation.z = lerp(rig.leftLeg.hip.rotation.z, -0.06, s);
+    rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, -0.16 - liftL * 0.92, s);
+    rig.leftLeg.ankle.rotation.x = lerp(rig.leftLeg.ankle.rotation.x, -sinL * 0.28 + liftL * 0.38, s);
 
-    rig.rightLeg.hip.rotation.x = lerp(rig.rightLeg.hip.rotation.x, sinR * 0.65, s);
-    rig.rightLeg.hip.rotation.z = lerp(rig.rightLeg.hip.rotation.z, 0.05, s);
-    rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, -0.15 - liftR * 0.85, s);
-    rig.rightLeg.ankle.rotation.x = lerp(rig.rightLeg.ankle.rotation.x, -sinR * 0.25 + liftR * 0.35, s);
+    rig.rightLeg.hip.rotation.x = lerp(rig.rightLeg.hip.rotation.x, sinR * 0.72, s);
+    rig.rightLeg.hip.rotation.z = lerp(rig.rightLeg.hip.rotation.z, 0.06, s);
+    rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, -0.16 - liftR * 0.92, s);
+    rig.rightLeg.ankle.rotation.x = lerp(rig.rightLeg.ankle.rotation.x, -sinR * 0.28 + liftR * 0.38, s);
 
-    rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, 0.24, s);
-    rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, -0.24, s);
-  } else if (isFalling) {
-    // Free-fall / Gravity Drop Posture! Legs dangle & brace for landing, wings swept up by wind, jets off!
-    const fallIntensity = Math.min(1, Math.abs(p.velY ?? -20) / 48);
-    const windFlutter = Math.sin(t * 14) * 0.06 * fallIntensity;
+    rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, 0.22 + sinL * 0.06, s);
+    rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, -0.22 - sinL * 0.06, s);
+  } else if (isClimbing) {
+    // Heroic Vertical Jet-Climb / Rising Ascent Posture (Iron Man / Gundam Ascent!)
+    const climbTilt = Math.min(1, Math.max(0.2, vy / 38));
+    rig.body.position.y = lerp(rig.body.position.y, Math.sin(t * 10) * 0.08, s);
+    rig.body.rotation.x = lerp(rig.body.rotation.x, 0.26 * climbTilt - p.moveLocalZ * 0.18, s * 1.2);
+    rig.body.rotation.z = lerp(rig.body.rotation.z, -p.moveLocalX * 0.32, s);
+    rig.torso.rotation.x = lerp(rig.torso.rotation.x, 0.18 * climbTilt, s);
+    rig.torso.rotation.y = lerp(rig.torso.rotation.y, -p.moveLocalX * 0.16, s);
 
-    rig.body.position.y = lerp(rig.body.position.y, 0, s);
-    rig.body.rotation.x = lerp(rig.body.rotation.x, 0.14 * fallIntensity - p.moveLocalZ * 0.14, s);
-    rig.body.rotation.z = lerp(rig.body.rotation.z, -p.moveLocalX * 0.22 + windFlutter * 0.5, s);
-    rig.torso.rotation.x = lerp(rig.torso.rotation.x, 0.1 * fallIntensity, s);
-    rig.torso.rotation.y = lerp(rig.torso.rotation.y, -p.moveLocalX * 0.12, s);
-
-    // Legs spread & bent ready for impact with air-drag flutter
-    rig.leftLeg.hip.rotation.set(lerp(rig.leftLeg.hip.rotation.x, 0.32 + windFlutter, s), 0, lerp(rig.leftLeg.hip.rotation.z, -0.18, s));
-    rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, -0.58 - fallIntensity * 0.28, s);
-    rig.leftLeg.ankle.rotation.x = lerp(rig.leftLeg.ankle.rotation.x, -0.25, s);
-
-    rig.rightLeg.hip.rotation.set(lerp(rig.rightLeg.hip.rotation.x, -0.05 - windFlutter, s), 0, lerp(rig.rightLeg.hip.rotation.z, 0.18, s));
-    rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, -0.42 - fallIntensity * 0.22, s);
-    rig.rightLeg.ankle.rotation.x = lerp(rig.rightLeg.ankle.rotation.x, -0.2, s);
-
-    // Wings sweep backward/up in updraft
-    rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, 0.42 + windFlutter, s);
-    rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, -0.42 - windFlutter, s);
-  } else if (p.boosting || p.quickBoosting || p.speedRatio > 0.65) {
-    // High-Speed Aerial Jet-Boost & Quick-Boost Flight Posture!
-    const bank = -p.moveLocalX * (p.quickBoosting ? 0.52 : 0.34);
-    const leanFwd = p.quickBoosting ? -0.52 : -0.34 - Math.max(0, p.moveLocalZ) * 0.16;
-
-    rig.body.position.y = lerp(rig.body.position.y, Math.sin(t * 8) * 0.08, s);
-    rig.body.rotation.x = lerp(rig.body.rotation.x, leanFwd + p.pitchRad * 0.35, s);
-    rig.body.rotation.z = lerp(rig.body.rotation.z, bank, s);
-    rig.torso.rotation.x = lerp(rig.torso.rotation.x, -0.14, s);
-    rig.torso.rotation.y = lerp(rig.torso.rotation.y, -p.moveLocalX * 0.18, s);
-
-    const strafeBendL = p.moveLocalX < -0.1 ? 0.45 : -0.42;
-    const strafeBendR = p.moveLocalX > 0.1 ? 0.45 : -0.52;
-
-    rig.leftLeg.hip.rotation.x = lerp(rig.leftLeg.hip.rotation.x, strafeBendL, s);
-    rig.leftLeg.hip.rotation.z = lerp(rig.leftLeg.hip.rotation.z, -0.12, s);
-    rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, p.quickBoosting ? -0.95 : -0.58, s);
+    // One knee tucked high, other leg extended straight down into the jetwash
+    rig.leftLeg.hip.rotation.set(lerp(rig.leftLeg.hip.rotation.x, 0.92, s), 0, lerp(rig.leftLeg.hip.rotation.z, -0.14, s));
+    rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, -1.32, s);
     rig.leftLeg.ankle.rotation.x = lerp(rig.leftLeg.ankle.rotation.x, -0.55, s);
 
-    rig.rightLeg.hip.rotation.x = lerp(rig.rightLeg.hip.rotation.x, strafeBendR, s);
-    rig.rightLeg.hip.rotation.z = lerp(rig.rightLeg.hip.rotation.z, 0.12, s);
-    rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, p.quickBoosting ? -0.68 : -0.78, s);
-    rig.rightLeg.ankle.rotation.x = lerp(rig.rightLeg.ankle.rotation.x, -0.55, s);
+    rig.rightLeg.hip.rotation.set(lerp(rig.rightLeg.hip.rotation.x, -0.22, s), 0, lerp(rig.rightLeg.hip.rotation.z, 0.12, s));
+    rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, -0.2, s);
+    rig.rightLeg.ankle.rotation.x = lerp(rig.rightLeg.ankle.rotation.x, -0.62, s);
 
-    const flare = p.quickBoosting ? -0.38 : -0.22;
-    rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, flare, s);
-    rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, -flare, s);
+    rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, 0.32, s);
+    rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, -0.32, s);
+  } else if (isFalling) {
+    // APEX TURNOVER -> DRAMATIC HEAD-FIRST AERODYNAMIC DIVE!
+    // Smoothly pitches forward past the apex into a head-first anime skydive (and full meteor dive when holding DN!)
+    const diveFactor = Math.min(1, Math.max(0, (-vy - 4) / 34));
+    const windFlutter = Math.sin(t * 18) * 0.05 * diveFactor;
+    const targetDivePitch = isFastDive
+      ? -Math.PI * 0.9
+      : -0.35 - easeInOutQuad(diveFactor) * (Math.PI * 0.52);
+
+    rig.body.position.y = lerp(rig.body.position.y, 0, s);
+    rig.body.rotation.x = lerp(rig.body.rotation.x, targetDivePitch, s * 0.72);
+    rig.body.rotation.z = lerp(rig.body.rotation.z, -p.moveLocalX * 0.42 + windFlutter, s * 0.9);
+    rig.torso.rotation.x = lerp(rig.torso.rotation.x, -0.18 * diveFactor, s);
+    rig.torso.rotation.y = lerp(rig.torso.rotation.y, -p.moveLocalX * 0.24, s);
+
+    // Aerodynamic skydiver legs streaming dynamically behind the head-first dive
+    const tuck = isFastDive ? -0.32 : -0.72;
+    rig.leftLeg.hip.rotation.set(lerp(rig.leftLeg.hip.rotation.x, -0.28 + windFlutter, s), 0, lerp(rig.leftLeg.hip.rotation.z, -0.16, s));
+    rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, tuck - diveFactor * 0.25, s);
+    rig.leftLeg.ankle.rotation.x = lerp(rig.leftLeg.ankle.rotation.x, -0.68, s);
+
+    rig.rightLeg.hip.rotation.set(lerp(rig.rightLeg.hip.rotation.x, -0.45 - windFlutter, s), 0, lerp(rig.rightLeg.hip.rotation.z, 0.16, s));
+    rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, tuck * 0.65, s);
+    rig.rightLeg.ankle.rotation.x = lerp(rig.rightLeg.ankle.rotation.x, -0.68, s);
+
+    // Wings swept tight into delta-dive chevron
+    rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, 0.62 + windFlutter, s);
+    rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, -0.62 - windFlutter, s);
+  } else if (isBoostingOrDash || p.speedRatio > 0.62) {
+    // SNAPPY BOOST RECOVERY FLIP -> HIGH-SPEED TURBO JET-FIGHTER FLIGHT!
+    const bank = -p.moveLocalX * (p.quickBoosting ? 0.62 : 0.44);
+    const leanFwd = p.quickBoosting ? -0.68 : -0.52 - Math.max(0, p.moveLocalZ) * 0.18;
+
+    rig.body.position.y = lerp(rig.body.position.y, Math.sin(t * 14) * 0.06, s);
+    // Extra-fast recovery lerp so flipping upright out of a head-first dive feels razor-sharp!
+    rig.body.rotation.x = lerp(rig.body.rotation.x, leanFwd + p.pitchRad * 0.42, s * 1.85);
+    rig.body.rotation.z = lerp(rig.body.rotation.z, bank, s * 1.4);
+    rig.torso.rotation.x = lerp(rig.torso.rotation.x, -0.2, s * 1.4);
+    rig.torso.rotation.y = lerp(rig.torso.rotation.y, -p.moveLocalX * 0.26, s * 1.4);
+
+    // Dynamic asymmetric jet-trail legs (one tucked, one streaming straight back)
+    const strafeBendL = p.moveLocalX < -0.1 ? 0.58 : -0.48;
+    const strafeBendR = p.moveLocalX > 0.1 ? 0.58 : -0.62;
+
+    rig.leftLeg.hip.rotation.x = lerp(rig.leftLeg.hip.rotation.x, strafeBendL, s * 1.3);
+    rig.leftLeg.hip.rotation.z = lerp(rig.leftLeg.hip.rotation.z, -0.14 - p.moveLocalX * 0.12, s);
+    rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, p.quickBoosting ? -1.08 : -0.65, s * 1.3);
+    rig.leftLeg.ankle.rotation.x = lerp(rig.leftLeg.ankle.rotation.x, -0.72, s);
+
+    rig.rightLeg.hip.rotation.x = lerp(rig.rightLeg.hip.rotation.x, strafeBendR, s * 1.3);
+    rig.rightLeg.hip.rotation.z = lerp(rig.rightLeg.hip.rotation.z, 0.14 - p.moveLocalX * 0.12, s);
+    rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, p.quickBoosting ? -0.55 : -0.88, s * 1.3);
+    rig.rightLeg.ankle.rotation.x = lerp(rig.rightLeg.ankle.rotation.x, -0.72, s);
+
+    // Wings flare wide with subtle asymmetric banking aileron motion
+    const flare = p.quickBoosting ? -0.54 : -0.34;
+    rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, flare - p.moveLocalX * 0.16, s * 1.4);
+    rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, -flare - p.moveLocalX * 0.16, s * 1.4);
   } else {
-    // Grounded idle OR Climbing/Hover Posture
-    const bob = p.grounded ? Math.sin(t * 2.2) * 0.04 : Math.sin(t * 3.1) * 0.2;
+    // Expressive Grounded Idle OR Alive Aerial Hover Posture
+    const breath = Math.sin(t * 2.4);
+    const bob = p.grounded ? breath * 0.05 : Math.sin(t * 3.2) * 0.22;
     rig.body.position.y = lerp(rig.body.position.y, bob, s);
-    rig.body.rotation.x = lerp(rig.body.rotation.x, -p.moveLocalZ * 0.22 + p.pitchRad * 0.25, s);
-    rig.body.rotation.z = lerp(rig.body.rotation.z, -p.moveLocalX * 0.24, s);
-    rig.torso.rotation.x = lerp(rig.torso.rotation.x, -0.04, s);
-    rig.torso.rotation.y = lerp(rig.torso.rotation.y, -p.moveLocalX * 0.1, s);
+    rig.body.rotation.x = lerp(rig.body.rotation.x, -p.moveLocalZ * 0.26 + p.pitchRad * 0.28, s);
+    rig.body.rotation.z = lerp(rig.body.rotation.z, -p.moveLocalX * 0.32 + (p.grounded ? 0 : Math.sin(t * 1.5) * 0.05), s);
+    rig.torso.rotation.x = lerp(rig.torso.rotation.x, -0.05 + breath * 0.03, s);
+    rig.torso.rotation.y = lerp(rig.torso.rotation.y, -p.moveLocalX * 0.16 + Math.sin(t * 0.9) * 0.06, s);
 
     if (p.grounded) {
-      rig.leftLeg.hip.rotation.set(lerp(rig.leftLeg.hip.rotation.x, 0.08, s), 0, lerp(rig.leftLeg.hip.rotation.z, -0.08, s));
-      rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, -0.18, s);
-      rig.leftLeg.ankle.rotation.x = lerp(rig.leftLeg.ankle.rotation.x, 0.1, s);
+      rig.leftLeg.hip.rotation.set(lerp(rig.leftLeg.hip.rotation.x, 0.1, s), 0, lerp(rig.leftLeg.hip.rotation.z, -0.1, s));
+      rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, -0.22, s);
+      rig.leftLeg.ankle.rotation.x = lerp(rig.leftLeg.ankle.rotation.x, 0.12, s);
 
-      rig.rightLeg.hip.rotation.set(lerp(rig.rightLeg.hip.rotation.x, -0.06, s), 0, lerp(rig.rightLeg.hip.rotation.z, 0.08, s));
-      rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, -0.14, s);
-      rig.rightLeg.ankle.rotation.x = lerp(rig.rightLeg.ankle.rotation.x, 0.12, s);
+      rig.rightLeg.hip.rotation.set(lerp(rig.rightLeg.hip.rotation.x, -0.08, s), 0, lerp(rig.rightLeg.hip.rotation.z, 0.1, s));
+      rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, -0.16, s);
+      rig.rightLeg.ankle.rotation.x = lerp(rig.rightLeg.ankle.rotation.x, 0.14, s);
     } else {
-      const hoverSwing = Math.sin(t * 2.5) * 0.08;
-      rig.leftLeg.hip.rotation.set(lerp(rig.leftLeg.hip.rotation.x, 0.42 + hoverSwing, s), 0, lerp(rig.leftLeg.hip.rotation.z, -0.08, s));
-      rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, -0.82 - hoverSwing, s);
-      rig.leftLeg.ankle.rotation.x = lerp(rig.leftLeg.ankle.rotation.x, -0.35, s);
+      const hoverSwing = Math.sin(t * 2.6) * 0.1;
+      rig.leftLeg.hip.rotation.set(lerp(rig.leftLeg.hip.rotation.x, 0.52 + hoverSwing, s), 0, lerp(rig.leftLeg.hip.rotation.z, -0.1, s));
+      rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, -0.94 - hoverSwing, s);
+      rig.leftLeg.ankle.rotation.x = lerp(rig.leftLeg.ankle.rotation.x, -0.45, s);
 
-      rig.rightLeg.hip.rotation.set(lerp(rig.rightLeg.hip.rotation.x, -0.18 - hoverSwing * 0.6, s), 0, lerp(rig.rightLeg.hip.rotation.z, 0.08, s));
-      rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, -0.34, s);
-      rig.rightLeg.ankle.rotation.x = lerp(rig.rightLeg.ankle.rotation.x, -0.38, s);
+      rig.rightLeg.hip.rotation.set(lerp(rig.rightLeg.hip.rotation.x, -0.22 - hoverSwing * 0.6, s), 0, lerp(rig.rightLeg.hip.rotation.z, 0.1, s));
+      rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, -0.36, s);
+      rig.rightLeg.ankle.rotation.x = lerp(rig.rightLeg.ankle.rotation.x, -0.48, s);
     }
 
-    rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, 0.05, s);
-    rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, -0.05, s);
+    rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, 0.08 + breath * 0.05, s);
+    rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, -0.08 - breath * 0.05, s);
   }
 
-  // Head tracks vertical aim slightly
-  rig.head.rotation.x = lerp(rig.head.rotation.x, p.pitchRad * 0.35, s);
-  rig.head.rotation.y = lerp(rig.head.rotation.y, -p.moveLocalX * 0.15, s);
+  // Head tracks aim & looks down toward ground/target during head-first dive!
+  const targetHeadPitch = isFalling ? 0.68 : p.pitchRad * 0.38;
+  rig.head.rotation.x = lerp(rig.head.rotation.x, targetHeadPitch, s);
+  rig.head.rotation.y = lerp(rig.head.rotation.y, -p.moveLocalX * 0.22 + (p.grounded && !isWalking ? Math.sin(t * 1.1) * 0.14 : 0), s);
 
-  // Right Arm: Aim primary weapon forward + recoil + balance out when falling/landing!
-  const aimPitch = 0.72 + p.pitchRad * 0.65 - p.recoil * 0.36;
-  const walkSwingR = isWalking ? Math.sin(rig.animPhase + Math.PI) * 0.12 : 0;
-  const fallArmZ = isFalling ? 0.42 : landCrouch > 0.2 ? 0.35 : 0.14;
-  rig.rightArm.shoulder.rotation.x = lerp(rig.rightArm.shoulder.rotation.x, aimPitch + walkSwingR, s * 1.4);
-  rig.rightArm.shoulder.rotation.z = lerp(rig.rightArm.shoulder.rotation.z, fallArmZ, s);
-  rig.rightArm.elbow.rotation.x = lerp(rig.rightArm.elbow.rotation.x, 0.62 + p.recoil * 0.48, s * 1.6);
+  // Right Arm: Aim primary weapon OR sweep back aerodynamically during head-first dive!
+  if (isFalling && p.recoil < 0.05) {
+    rig.rightArm.shoulder.rotation.x = lerp(rig.rightArm.shoulder.rotation.x, -0.95, s);
+    rig.rightArm.shoulder.rotation.z = lerp(rig.rightArm.shoulder.rotation.z, isFastDive ? 0.28 : 0.62, s);
+    rig.rightArm.elbow.rotation.x = lerp(rig.rightArm.elbow.rotation.x, 0.35, s);
+  } else {
+    const aimPitch = 0.72 + p.pitchRad * 0.65 - p.recoil * 0.44;
+    const walkSwingR = isWalking ? Math.sin(rig.animPhase + Math.PI) * 0.16 : 0;
+    const fallArmZ = landCrouch > 0.2 ? 0.42 : isBoostingOrDash ? 0.24 : 0.14;
+    rig.rightArm.shoulder.rotation.x = lerp(rig.rightArm.shoulder.rotation.x, aimPitch + walkSwingR, s * 1.5);
+    rig.rightArm.shoulder.rotation.z = lerp(rig.rightArm.shoulder.rotation.z, fallArmZ, s);
+    rig.rightArm.elbow.rotation.x = lerp(rig.rightArm.elbow.rotation.x, 0.62 + p.recoil * 0.56, s * 1.7);
+  }
 
   // Left Arm & Full-Body Starward / GVG Acrobatic 3-Hit Melee Choreography!
   rig.meleeBlade.visible = p.meleeTimer > 0;
@@ -910,35 +985,48 @@ export function animateMechRig(rig: MechRig, p: MechAnimParams, dt: number): voi
       flame.scale.set(1.4, 3.1 + Math.sin(t * 45) * 0.35, 1.4);
     }
   } else if (isFalling) {
-    // Raise left arm outward to balance in the falling wind!
-    rig.leftArm.shoulder.rotation.x = lerp(rig.leftArm.shoulder.rotation.x, 0.65, s);
-    rig.leftArm.shoulder.rotation.y = lerp(rig.leftArm.shoulder.rotation.y, 0, s);
-    rig.leftArm.shoulder.rotation.z = lerp(rig.leftArm.shoulder.rotation.z, -0.62, s);
-    rig.leftArm.elbow.rotation.x = lerp(rig.leftArm.elbow.rotation.x, 0.72, s);
+    // Aerodynamic swept-back skydiver arm during head-first dive!
+    rig.leftArm.shoulder.rotation.x = lerp(rig.leftArm.shoulder.rotation.x, -1.08, s);
+    rig.leftArm.shoulder.rotation.y = lerp(rig.leftArm.shoulder.rotation.y, 0.25, s);
+    rig.leftArm.shoulder.rotation.z = lerp(rig.leftArm.shoulder.rotation.z, isFastDive ? -0.25 : -0.68, s);
+    rig.leftArm.elbow.rotation.x = lerp(rig.leftArm.elbow.rotation.x, 0.32, s);
+  } else if (landCrouch > 0.15 && p.grounded) {
+    // 3-Point Superhero landing: left arm reaches down to brace against deck!
+    rig.leftArm.shoulder.rotation.x = lerp(rig.leftArm.shoulder.rotation.x, 0.95, s * 1.6);
+    rig.leftArm.shoulder.rotation.y = lerp(rig.leftArm.shoulder.rotation.y, 0.2, s);
+    rig.leftArm.shoulder.rotation.z = lerp(rig.leftArm.shoulder.rotation.z, -0.42, s * 1.6);
+    rig.leftArm.elbow.rotation.x = lerp(rig.leftArm.elbow.rotation.x, 0.22, s * 1.6);
   } else {
-    const walkSwingL = isWalking ? Math.sin(rig.animPhase) * 0.42 : 0;
-    const boostArmL = p.boosting || p.quickBoosting ? -0.35 : 0.22;
+    const walkSwingL = isWalking ? Math.sin(rig.animPhase) * 0.52 : 0;
+    const boostArmL = isBoostingOrDash ? -0.78 : isClimbing ? -0.52 : 0.22;
     rig.leftArm.shoulder.rotation.x = lerp(rig.leftArm.shoulder.rotation.x, boostArmL + walkSwingL, s);
     rig.leftArm.shoulder.rotation.y = lerp(rig.leftArm.shoulder.rotation.y, 0, s);
-    rig.leftArm.shoulder.rotation.z = lerp(rig.leftArm.shoulder.rotation.z, p.boosting ? -0.34 : landCrouch > 0.2 ? -0.45 : -0.16, s);
-    rig.leftArm.elbow.rotation.x = lerp(rig.leftArm.elbow.rotation.x, isWalking ? 0.55 : 0.48, s);
+    rig.leftArm.shoulder.rotation.z = lerp(rig.leftArm.shoulder.rotation.z, isBoostingOrDash ? -0.48 : isClimbing ? -0.36 : -0.18, s);
+    rig.leftArm.elbow.rotation.x = lerp(rig.leftArm.elbow.rotation.x, isBoostingOrDash ? 0.34 : isWalking ? 0.62 : 0.48, s);
   }
 
-  // Thruster flames: OFF / tiny flicker when falling or grounded idle, ROARING when climbing/boosting!
+  // Roaring Multi-Layer Turbo Afterburner Plumes with high-frequency jet flicker!
   const activeThrust = p.quickBoosting || p.boosting || p.moveLocalY > 0.08;
+  const flicker = Math.sin(t * 58) * 0.24 + Math.cos(t * 92) * 0.12;
   const flameScale = p.quickBoosting
-    ? 2.85
+    ? 3.25 + flicker * 1.4
     : p.boosting
-      ? 1.9
+      ? 2.25 + flicker
       : p.moveLocalY > 0.08
-        ? 1.35 + Math.sin(t * 28) * 0.2
+        ? 1.55 + flicker * 0.7
         : isFalling || p.grounded
-          ? 0.05
-          : 0.65 + Math.sin(t * 26) * 0.15;
-  const flameW = p.boosting || p.quickBoosting ? 1.2 : activeThrust ? 0.95 : 0.35;
+          ? 0.04
+          : 0.68 + flicker * 0.3;
+  const flameW = p.quickBoosting
+    ? 1.42 + flicker * 0.25
+    : p.boosting
+      ? 1.18 + flicker * 0.18
+      : activeThrust
+        ? 0.96
+        : 0.42;
   for (const flame of rig.thrusterFlames) {
     flame.visible = flameScale > 0.08;
-    flame.scale.set(flameW, flameScale, flameW);
+    flame.scale.set(flameW, Math.max(0.05, flameScale), flameW);
   }
 }
 

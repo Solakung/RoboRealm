@@ -205,6 +205,7 @@ export class RoboRealmEngine {
   private hitMarkerTimer = 0;
   private recoilBloom = 0;
   private afterimageTimer = 0;
+  private turboTrailTimer = 0;
 
   // Cockpit interior animated pilot controls state
   private cockpitStickX = 0;
@@ -948,6 +949,48 @@ export class RoboRealmEngine {
     if (this.playerGrounded && (jumpThrusting || isBoosting)) {
       this.playerGrounded = false;
       this.landingTimer = 0;
+    }
+
+    // Dramatic Turbo Ignition Recovery Burst when flipping out of a head-first dive into Boost/Dash!
+    if (this.playerFalling && (isBoosting || this.quickBoostTimer > 0 || jumpThrusting)) {
+      const energyCol = this.currentLoadout.colors.energy;
+      this.spawnParticle('ring', this.playerPos.clone(), new THREE.Vector3(), 0.34, 2.2, 12.5, energyCol);
+      this.spawnParticle('ring', this.playerPos.clone(), new THREE.Vector3(), 0.24, 1.4, 8.0, '#ff9d2e');
+    }
+
+    // Continuous Turbo Afterburner Exhaust Trails (plasma sparks + amber booster rings!)
+    if (isBoosting || this.quickBoostTimer > 0 || jumpThrusting) {
+      this.turboTrailTimer -= rawDt;
+      if (this.turboTrailTimer <= 0) {
+        this.turboTrailTimer = this.quickBoostTimer > 0 ? 0.025 : isBoosting ? 0.042 : 0.075;
+        const energyCol = this.currentLoadout.colors.energy;
+        const backDir = this.playerVel.lengthSq() > 4 ? this.playerVel.clone().normalize().negate() : forward.clone().negate();
+        const exhaustOrigin = this.playerPos.clone().addScaledVector(backDir, 2.6);
+        const jitter = new THREE.Vector3((Math.random() - 0.5) * 1.4, (Math.random() - 0.5) * 1.4, (Math.random() - 0.5) * 1.4);
+        const exhaustVel = backDir.clone().multiplyScalar(this.quickBoostTimer > 0 ? 55 : 32).add(jitter.clone().multiplyScalar(8));
+        // Vivid inner plasma spark
+        this.spawnParticle(
+          'spark',
+          exhaustOrigin.clone().add(jitter),
+          exhaustVel,
+          this.quickBoostTimer > 0 ? 0.24 : 0.18,
+          this.quickBoostTimer > 0 ? 2.4 : 1.7,
+          0.3,
+          Math.random() < 0.35 ? '#ff9d2e' : energyCol
+        );
+        // Periodic supersonic turbo shock ring
+        if ((isBoosting || this.quickBoostTimer > 0) && Math.random() < 0.42) {
+          this.spawnParticle(
+            'ring',
+            exhaustOrigin,
+            backDir.clone().multiplyScalar(14),
+            0.22,
+            1.1,
+            this.quickBoostTimer > 0 ? 6.2 : 4.2,
+            Math.random() < 0.4 ? '#ffd23f' : energyCol
+          );
+        }
+      }
     }
 
     const prevVelY = this.playerVel.y;
