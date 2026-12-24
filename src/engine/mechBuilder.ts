@@ -797,102 +797,102 @@ export function animateMechRig(rig: MechRig, p: MechAnimParams, dt: number): voi
     rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, 0.22 + sinL * 0.06, s);
     rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, -0.22 - sinL * 0.06, s);
   } else if (isPullingUp) {
-    // FIGHTER-JET HIGH-G PULL-UP RECOVERY ARC (No instant snap!)
-    // Stage 1 (0..0.48): Sweeps nose up out of head-first dive, swings feet forward to fire sole retro-thrusters, flares wings as airbrakes!
-    // Stage 2 (0.48..1.0): Levels out from high-G flare into sleek forward jet-flight!
+    // FIGHTER-JET HIGH-G PULL-UP RECOVERY ARC (Weighty aerodynamic curve — zero claw-machine snap!)
+    // Stage 1 (0..0.52): Pulls nose smoothly up from dive through a high-G Cobra flare while swinging feet forward to fire sole retro-thrusters!
+    // Stage 2 (0.52..1.0): Levels out smoothly from the flare into sleek forward jet-flight!
     const bank = -p.moveLocalX * 0.45;
-    if (pullupProg < 0.48) {
-      const k = easeInOutQuad(pullupProg / 0.48);
-      // Smooth aerodynamic pitch-up curve from dive (-1.45) up into a dramatic Cobra high-G flare (+0.32)
-      const targetPitch = lerp(-1.35 * pullupPower, 0.32 * pullupPower, k);
-      rig.body.position.y = lerp(rig.body.position.y, -0.25 * (1 - k), s);
-      rig.body.rotation.x = lerp(rig.body.rotation.x, targetPitch, s * 0.65);
-      rig.body.rotation.z = lerp(rig.body.rotation.z, bank, s * 0.9);
-      rig.torso.rotation.x = lerp(rig.torso.rotation.x, 0.24 * k, s * 0.85);
+    if (pullupProg < 0.52) {
+      const k = easeInOutQuad(pullupProg / 0.52);
+      const targetPitch = lerp(-1.25 * pullupPower, 0.28 * pullupPower, k);
+      rig.body.position.y = lerp(rig.body.position.y, -0.35 * (1 - k), s * 0.6);
+      rig.body.rotation.x = lerp(rig.body.rotation.x, targetPitch, s * 0.42);
+      rig.body.rotation.z = lerp(rig.body.rotation.z, bank, s * 0.75);
+      rig.torso.rotation.x = lerp(rig.torso.rotation.x, 0.26 * k, s * 0.65);
       rig.torso.rotation.y = lerp(rig.torso.rotation.y, -p.moveLocalX * 0.2, s);
 
-      // Legs swing forward beneath mech so foot sole thrusters blast directly into the fall vector!
-      rig.leftLeg.hip.rotation.set(lerp(rig.leftLeg.hip.rotation.x, 0.78, s * 0.95), 0, lerp(rig.leftLeg.hip.rotation.z, -0.18, s));
-      rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, -0.52, s * 0.95);
-      rig.leftLeg.ankle.rotation.x = lerp(rig.leftLeg.ankle.rotation.x, -0.28, s * 0.95);
+      // Swing legs forward beneath mech so foot sole thrusters blast directly into the fall vector!
+      rig.leftLeg.hip.rotation.set(lerp(rig.leftLeg.hip.rotation.x, 0.74, s * 0.75), 0, lerp(rig.leftLeg.hip.rotation.z, -0.18, s));
+      rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, -0.42, s * 0.75);
+      rig.leftLeg.ankle.rotation.x = lerp(rig.leftLeg.ankle.rotation.x, -0.22, s * 0.75);
 
-      rig.rightLeg.hip.rotation.set(lerp(rig.rightLeg.hip.rotation.x, 0.56, s * 0.95), 0, lerp(rig.rightLeg.hip.rotation.z, 0.18, s));
-      rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, -0.44, s * 0.95);
-      rig.rightLeg.ankle.rotation.x = lerp(rig.rightLeg.ankle.rotation.x, -0.24, s * 0.95);
+      rig.rightLeg.hip.rotation.set(lerp(rig.rightLeg.hip.rotation.x, 0.52, s * 0.75), 0, lerp(rig.rightLeg.hip.rotation.z, 0.18, s));
+      rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, -0.34, s * 0.75);
+      rig.rightLeg.ankle.rotation.x = lerp(rig.rightLeg.ankle.rotation.x, -0.18, s * 0.75);
 
       // Wings flare wide open as aerodynamic airbrake / high-G lift flaps
-      rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, -0.76, s * 1.1);
-      rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, 0.76, s * 1.1);
+      rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, -0.78, s * 0.9);
+      rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, 0.78, s * 0.9);
     } else {
-      const k = easeOutCubic((pullupProg - 0.48) / 0.52);
-      const targetPitch = lerp(0.32 * pullupPower, -0.48 + p.pitchRad * 0.38, k);
-      rig.body.position.y = lerp(rig.body.position.y, 0.08 * Math.sin(k * Math.PI), s);
-      rig.body.rotation.x = lerp(rig.body.rotation.x, targetPitch, s * 0.85);
-      rig.body.rotation.z = lerp(rig.body.rotation.z, bank, s);
-      rig.torso.rotation.x = lerp(rig.torso.rotation.x, lerp(0.2, -0.18, k), s);
+      const k = easeOutCubic((pullupProg - 0.52) / 0.48);
+      const targetPitch = lerp(0.28 * pullupPower, -0.44 + p.pitchRad * 0.35, k);
+      rig.body.position.y = lerp(rig.body.position.y, 0.08 * Math.sin(k * Math.PI), s * 0.7);
+      rig.body.rotation.x = lerp(rig.body.rotation.x, targetPitch, s * 0.58);
+      rig.body.rotation.z = lerp(rig.body.rotation.z, bank, s * 0.85);
+      rig.torso.rotation.x = lerp(rig.torso.rotation.x, lerp(0.22, -0.18, k), s * 0.75);
       rig.torso.rotation.y = lerp(rig.torso.rotation.y, -p.moveLocalX * 0.24, s);
 
-      // Legs transition smoothly from braking stance back into aerodynamic jet stream
-      rig.leftLeg.hip.rotation.set(lerp(rig.leftLeg.hip.rotation.x, lerp(0.65, -0.35, k), s), 0, lerp(rig.leftLeg.hip.rotation.z, -0.14, s));
-      rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, lerp(-0.52, -0.78, k), s);
-      rig.leftLeg.ankle.rotation.x = lerp(rig.leftLeg.ankle.rotation.x, -0.62, s);
+      rig.leftLeg.hip.rotation.set(lerp(rig.leftLeg.hip.rotation.x, lerp(0.62, -0.26, k), s * 0.8), 0, lerp(rig.leftLeg.hip.rotation.z, -0.14, s));
+      rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, lerp(-0.42, -0.48, k), s * 0.8);
+      rig.leftLeg.ankle.rotation.x = lerp(rig.leftLeg.ankle.rotation.x, -0.68, s * 0.8);
 
-      rig.rightLeg.hip.rotation.set(lerp(rig.rightLeg.hip.rotation.x, lerp(0.45, -0.52, k), s), 0, lerp(rig.rightLeg.hip.rotation.z, 0.14, s));
-      rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, lerp(-0.44, -0.68, k), s);
-      rig.rightLeg.ankle.rotation.x = lerp(rig.rightLeg.ankle.rotation.x, -0.65, s);
+      rig.rightLeg.hip.rotation.set(lerp(rig.rightLeg.hip.rotation.x, lerp(0.42, -0.42, k), s * 0.8), 0, lerp(rig.rightLeg.hip.rotation.z, 0.14, s));
+      rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, lerp(-0.34, -0.38, k), s * 0.8);
+      rig.rightLeg.ankle.rotation.x = lerp(rig.rightLeg.ankle.rotation.x, -0.72, s * 0.8);
 
-      // Wings sweep from airbrake into sleek high-speed delta
-      rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, lerp(-0.72, -0.34, k), s);
-      rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, lerp(0.72, 0.34, k), s);
+      rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, lerp(-0.72, -0.36, k), s * 0.85);
+      rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, lerp(0.72, 0.36, k), s * 0.85);
     }
   } else if (isClimbing) {
-    // Heroic Vertical Jet-Climb / Rising Ascent Posture (Iron Man / Gundam Ascent!)
-    const climbTilt = Math.min(1, Math.max(0.2, vy / 38));
-    rig.body.position.y = lerp(rig.body.position.y, Math.sin(t * 10) * 0.08, s);
-    rig.body.rotation.x = lerp(rig.body.rotation.x, 0.26 * climbTilt - p.moveLocalZ * 0.18, s * 1.2);
-    rig.body.rotation.z = lerp(rig.body.rotation.z, -p.moveLocalX * 0.32, s);
-    rig.torso.rotation.x = lerp(rig.torso.rotation.x, 0.18 * climbTilt, s);
-    rig.torso.rotation.y = lerp(rig.torso.rotation.y, -p.moveLocalX * 0.16, s);
+    // DYNAMIC JET-FIGHTER ASCENT (Leaning forward into the climb arc — NOT stiff vertical crane lift!)
+    const isAb = Boolean(p.afterburnerClimb);
+    const climbSurge = Math.min(1, Math.max(0.25, vy / 38));
+    const climbLean = isAb ? -0.36 - climbSurge * 0.14 : -0.16 - climbSurge * 0.08;
+    rig.body.position.y = lerp(rig.body.position.y, Math.sin(t * 9) * 0.08, s * 0.8);
+    rig.body.rotation.x = lerp(rig.body.rotation.x, climbLean - p.moveLocalZ * 0.18, s * 0.72);
+    rig.body.rotation.z = lerp(rig.body.rotation.z, -p.moveLocalX * 0.38, s * 0.85);
+    rig.torso.rotation.x = lerp(rig.torso.rotation.x, isAb ? 0.22 : 0.1, s * 0.8);
+    rig.torso.rotation.y = lerp(rig.torso.rotation.y, -p.moveLocalX * 0.18, s);
 
-    // One knee tucked high, other leg extended straight down into the jetwash
-    rig.leftLeg.hip.rotation.set(lerp(rig.leftLeg.hip.rotation.x, 0.92, s), 0, lerp(rig.leftLeg.hip.rotation.z, -0.14, s));
-    rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, -1.32, s);
-    rig.leftLeg.ankle.rotation.x = lerp(rig.leftLeg.ankle.rotation.x, -0.55, s);
+    // Dynamic anime jet-ascent legs: front knee driven up, trailing leg stretched sleekly into the jetwash
+    rig.leftLeg.hip.rotation.set(lerp(rig.leftLeg.hip.rotation.x, isAb ? 0.72 : 0.48, s * 0.85), 0, lerp(rig.leftLeg.hip.rotation.z, -0.14, s));
+    rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, isAb ? -1.02 : -0.76, s * 0.85);
+    rig.leftLeg.ankle.rotation.x = lerp(rig.leftLeg.ankle.rotation.x, -0.52, s);
 
-    rig.rightLeg.hip.rotation.set(lerp(rig.rightLeg.hip.rotation.x, -0.22, s), 0, lerp(rig.rightLeg.hip.rotation.z, 0.12, s));
-    rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, -0.2, s);
-    rig.rightLeg.ankle.rotation.x = lerp(rig.rightLeg.ankle.rotation.x, -0.62, s);
-
-    rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, 0.32, s);
-    rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, -0.32, s);
-  } else if (isFalling) {
-    // APEX TURNOVER -> DRAMATIC HEAD-FIRST AERODYNAMIC DIVE!
-    // Smoothly pitches forward past the apex into a head-first anime skydive (and full meteor dive when holding DN!)
-    const diveFactor = Math.min(1, Math.max(0, (-vy - 4) / 34));
-    const windFlutter = Math.sin(t * 18) * 0.05 * diveFactor;
-    const targetDivePitch = isFastDive
-      ? -Math.PI * 0.9
-      : -0.35 - easeInOutQuad(diveFactor) * (Math.PI * 0.52);
-
-    rig.body.position.y = lerp(rig.body.position.y, 0, s);
-    rig.body.rotation.x = lerp(rig.body.rotation.x, targetDivePitch, s * 0.72);
-    rig.body.rotation.z = lerp(rig.body.rotation.z, -p.moveLocalX * 0.42 + windFlutter, s * 0.9);
-    rig.torso.rotation.x = lerp(rig.torso.rotation.x, -0.18 * diveFactor, s);
-    rig.torso.rotation.y = lerp(rig.torso.rotation.y, -p.moveLocalX * 0.24, s);
-
-    // Aerodynamic skydiver legs streaming dynamically behind the head-first dive
-    const tuck = isFastDive ? -0.32 : -0.72;
-    rig.leftLeg.hip.rotation.set(lerp(rig.leftLeg.hip.rotation.x, -0.28 + windFlutter, s), 0, lerp(rig.leftLeg.hip.rotation.z, -0.16, s));
-    rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, tuck - diveFactor * 0.25, s);
-    rig.leftLeg.ankle.rotation.x = lerp(rig.leftLeg.ankle.rotation.x, -0.68, s);
-
-    rig.rightLeg.hip.rotation.set(lerp(rig.rightLeg.hip.rotation.x, -0.45 - windFlutter, s), 0, lerp(rig.rightLeg.hip.rotation.z, 0.16, s));
-    rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, tuck * 0.65, s);
+    rig.rightLeg.hip.rotation.set(lerp(rig.rightLeg.hip.rotation.x, isAb ? -0.34 : -0.18, s * 0.85), 0, lerp(rig.rightLeg.hip.rotation.z, 0.12, s));
+    rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, isAb ? -0.18 : -0.26, s * 0.85);
     rig.rightLeg.ankle.rotation.x = lerp(rig.rightLeg.ankle.rotation.x, -0.68, s);
 
-    // Wings swept tight into delta-dive chevron
-    rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, 0.62 + windFlutter, s);
-    rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, -0.62 - windFlutter, s);
+    // Swept-back fighter delta wings during AB climb
+    const wingSweep = isAb ? 0.48 : 0.14;
+    rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, wingSweep, s * 0.85);
+    rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, -wingSweep, s * 0.85);
+  } else if (isFalling) {
+    // SLEEK FIGHTER-JET AERODYNAMIC DIVE (Streamlined straight trailing legs — NO frog-leg dangle!)
+    const diveFactor = Math.min(1, Math.max(0, (-vy - 4) / 36));
+    const windFlutter = Math.sin(t * 16) * 0.035 * diveFactor;
+    const targetDivePitch = isFastDive
+      ? -1.62
+      : -0.28 - easeInOutQuad(diveFactor) * 0.88;
+
+    rig.body.position.y = lerp(rig.body.position.y, 0, s * 0.7);
+    rig.body.rotation.x = lerp(rig.body.rotation.x, targetDivePitch, s * 0.48);
+    rig.body.rotation.z = lerp(rig.body.rotation.z, -p.moveLocalX * 0.44 + windFlutter, s * 0.8);
+    rig.torso.rotation.x = lerp(rig.torso.rotation.x, -0.16 * diveFactor, s * 0.7);
+    rig.torso.rotation.y = lerp(rig.torso.rotation.y, -p.moveLocalX * 0.22, s);
+
+    // Streamlined legs trailing sleekly behind the dive (no upward frog bend!)
+    const kneeStream = isFastDive ? -0.12 : -0.22 - diveFactor * 0.1;
+    rig.leftLeg.hip.rotation.set(lerp(rig.leftLeg.hip.rotation.x, -0.14 + windFlutter, s * 0.8), 0, lerp(rig.leftLeg.hip.rotation.z, -0.1, s));
+    rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, kneeStream, s * 0.8);
+    rig.leftLeg.ankle.rotation.x = lerp(rig.leftLeg.ankle.rotation.x, -0.85, s * 0.8);
+
+    rig.rightLeg.hip.rotation.set(lerp(rig.rightLeg.hip.rotation.x, -0.28 - windFlutter, s * 0.8), 0, lerp(rig.rightLeg.hip.rotation.z, 0.1, s));
+    rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, kneeStream * 0.7, s * 0.8);
+    rig.rightLeg.ankle.rotation.x = lerp(rig.rightLeg.ankle.rotation.x, -0.85, s * 0.8);
+
+    // Swept tight fighter-jet delta chevron wings
+    rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, 0.68 + windFlutter, s * 0.85);
+    rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, -0.68 - windFlutter, s * 0.85);
   } else if (isBoostingOrDash || p.speedRatio > 0.62) {
     // SNAPPY BOOST RECOVERY FLIP -> HIGH-SPEED TURBO JET-FIGHTER FLIGHT!
     const bank = -p.moveLocalX * (p.quickBoosting ? 0.62 : 0.44);
@@ -961,11 +961,11 @@ export function animateMechRig(rig: MechRig, p: MechAnimParams, dt: number): voi
   rig.head.rotation.x = lerp(rig.head.rotation.x, targetHeadPitch, s);
   rig.head.rotation.y = lerp(rig.head.rotation.y, -p.moveLocalX * 0.22 + (p.grounded && !isWalking ? Math.sin(t * 1.1) * 0.14 : 0), s);
 
-  // Right Arm: Aim primary weapon OR sweep back aerodynamically during head-first dive!
+  // Right Arm: Aim primary weapon OR sweep sleekly back alongside torso during dive!
   if (isFalling && p.recoil < 0.05) {
-    rig.rightArm.shoulder.rotation.x = lerp(rig.rightArm.shoulder.rotation.x, -0.95, s);
-    rig.rightArm.shoulder.rotation.z = lerp(rig.rightArm.shoulder.rotation.z, isFastDive ? 0.28 : 0.62, s);
-    rig.rightArm.elbow.rotation.x = lerp(rig.rightArm.elbow.rotation.x, 0.35, s);
+    rig.rightArm.shoulder.rotation.x = lerp(rig.rightArm.shoulder.rotation.x, -0.82, s * 0.75);
+    rig.rightArm.shoulder.rotation.z = lerp(rig.rightArm.shoulder.rotation.z, isFastDive ? 0.16 : 0.28, s * 0.75);
+    rig.rightArm.elbow.rotation.x = lerp(rig.rightArm.elbow.rotation.x, 0.22, s * 0.75);
   } else {
     const aimPitch = 0.72 + p.pitchRad * 0.65 - p.recoil * 0.44;
     const walkSwingR = isWalking ? Math.sin(rig.animPhase + Math.PI) * 0.16 : 0;
@@ -1088,11 +1088,11 @@ export function animateMechRig(rig: MechRig, p: MechAnimParams, dt: number): voi
       flame.scale.set(1.4, 3.1 + Math.sin(t * 45) * 0.35, 1.4);
     }
   } else if (isFalling) {
-    // Aerodynamic swept-back skydiver arm during head-first dive!
-    rig.leftArm.shoulder.rotation.x = lerp(rig.leftArm.shoulder.rotation.x, -1.08, s);
-    rig.leftArm.shoulder.rotation.y = lerp(rig.leftArm.shoulder.rotation.y, 0.25, s);
-    rig.leftArm.shoulder.rotation.z = lerp(rig.leftArm.shoulder.rotation.z, isFastDive ? -0.25 : -0.68, s);
-    rig.leftArm.elbow.rotation.x = lerp(rig.leftArm.elbow.rotation.x, 0.32, s);
+    // Aerodynamic swept-back skydiver arm tucked cleanly along hull!
+    rig.leftArm.shoulder.rotation.x = lerp(rig.leftArm.shoulder.rotation.x, -0.88, s * 0.75);
+    rig.leftArm.shoulder.rotation.y = lerp(rig.leftArm.shoulder.rotation.y, 0.15, s * 0.75);
+    rig.leftArm.shoulder.rotation.z = lerp(rig.leftArm.shoulder.rotation.z, isFastDive ? -0.16 : -0.28, s * 0.75);
+    rig.leftArm.elbow.rotation.x = lerp(rig.leftArm.elbow.rotation.x, 0.22, s * 0.75);
   } else if (landCrouch > 0.15 && p.grounded) {
     // 3-Point Superhero landing: left arm reaches down to brace against deck!
     rig.leftArm.shoulder.rotation.x = lerp(rig.leftArm.shoulder.rotation.x, 0.95, s * 1.6);

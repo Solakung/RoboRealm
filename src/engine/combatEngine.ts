@@ -178,8 +178,10 @@ export class RoboRealmEngine {
   private playerFalling = false;
   private landingTimer = 0;
   private divePullupTimer = 0;
-  private divePullupDuration = 0.58;
+  private divePullupDuration = 0.65;
   private divePullupIntensity = 0;
+  private camVertLag = 0;
+  private prevThrusterZone: 'off' | 'eco' | 'ab' = 'off';
   private playerAp = 1500;
   private playerEn = 150;
   private cameraMode: CameraMode = 'tps';
@@ -810,7 +812,10 @@ export class RoboRealmEngine {
       return;
     }
 
-    if (this.paused) return;
+    if (this.paused) {
+      audio.updateFlightAudio({ active: false, thrustLevel: 0, diveSpeed: 0, pullupActive: false });
+      return;
+    }
 
     if (inp.cameraTogglePressed) {
       this.toggleCameraMode();
@@ -959,12 +964,26 @@ export class RoboRealmEngine {
       this.landingTimer = 0;
     }
 
-    // Fighter-Jet High-G Dive Pull-Up Trigger (when engaging thrusters out of a steep fall!)
-    if (this.playerFalling && thrustersEngaged && this.divePullupTimer <= 0 && this.playerVel.y < -11) {
+    // Metallic Thruster Gate Ignition Sound (ECO servo-hiss vs AB! afterburner clack+boom!)
+    const curThrusterZone: 'off' | 'eco' | 'ab' =
+      isBoosting || abClimbThrusting ? 'ab' : ecoThrusting ? 'eco' : 'off';
+    if (curThrusterZone !== this.prevThrusterZone) {
+      if (curThrusterZone === 'ab') {
+        audio.playThrusterIgnite(true);
+      } else if (curThrusterZone === 'eco' && this.prevThrusterZone === 'off') {
+        audio.playThrusterIgnite(false);
+      }
+      this.prevThrusterZone = curThrusterZone;
+    }
+
+    // Fighter-Jet High-G Dive Pull-Up Trigger (when engaging thrusters out of a fall!)
+    if (this.playerFalling && thrustersEngaged && this.divePullupTimer <= 0 && this.playerVel.y < -10) {
       const diveSpeed = Math.min(82, Math.abs(this.playerVel.y));
-      this.divePullupIntensity = Math.min(1, diveSpeed / 54);
-      this.divePullupDuration = this.quickBoostTimer > 0 ? 0.34 : 0.46 + this.divePullupIntensity * 0.28;
+      this.divePullupIntensity = Math.min(1, diveSpeed / 52);
+      this.divePullupDuration = this.quickBoostTimer > 0 ? 0.42 : 0.58 + this.divePullupIntensity * 0.24;
       this.divePullupTimer = this.divePullupDuration;
+      this.triggerCameraShake(0.28, 0.24 * this.divePullupIntensity);
+      audio.playDivePullup(this.divePullupIntensity);
 
       // Retro-fire shockwave from foot thrusters + high-G wingtip vapor ring!
       const energyCol = this.currentLoadout.colors.energy;
@@ -1055,10 +1074,11 @@ export class RoboRealmEngine {
 
       if (wantsMove) {
         const moveVec = new THREE.Vector3();
-        moveVec.addScaledVector(isBoosting ? forward : flatForward, inp.moveZ);
+        // Add subtle aerodynamic forward climb arc when climbing without stick input so it flies like a jet (not an elevator!)
+        const climbForwardBias = !wantsHoriz && (abClimbThrusting || ecoThrusting) ? (abClimbThrusting ? 0.34 : 0.16) : 0;
+        moveVec.addScaledVector(isBoosting ? forward : flatForward, inp.moveZ + climbForwardBias);
         moveVec.addScaledVector(right, inp.moveX);
         if (ecoThrusting && !isBoosting) {
-          // Smooth analog Eco climb scaling (gentle hover near center -> steady climb near 65% gate)
           const ecoFrac = Math.min(1, (inp.moveY - 0.08) / (AFTERBURNER_GATE - 0.08));
           moveVec.y += ecoFrac * 0.62;
         } else {
@@ -1092,16 +1112,19 @@ export class RoboRealmEngine {
       // THRUSTERS OFF -> REAL GRAVITY & FREE-FALL! (Rapid EN regeneration while falling!)
       this.playerEn = Math.min(this.playerStats.maxEn, this.playerEn + this.playerStats.enRegen * 1.15 * dt);
 
-      // Gentle horizontal air-drift control while falling
+      // Aerodynamic forward glide while diving/falling (fighter-jet glide momentum instead of dead vertical drop!)
       const airMove = new THREE.Vector3();
       if (wantsHoriz) {
         airMove.addScaledVector(flatForward, inp.moveZ);
         airMove.addScaledVector(right, inp.moveX);
         if (airMove.lengthSq() > 0.001) airMove.normalize();
-        airMove.multiplyScalar(this.playerStats.cruiseSpeed * 0.78);
+        airMove.multiplyScalar(this.playerStats.cruiseSpeed * 0.82);
+      } else if (this.playerVel.y < -8) {
+        const glideSpeed = inp.moveY < -0.1 ? 22 : 12;
+        airMove.copy(flatForward).multiplyScalar(glideSpeed);
       }
-      this.playerVel.x += (airMove.x - this.playerVel.x) * Math.min(1, 5.2 * dt);
-      this.playerVel.z += (airMove.z - this.playerVel.z) * Math.min(1, 5.2 * dt);
+      this.playerVel.x += (airMove.x - this.playerVel.x) * Math.min(1, 3.6 * dt);
+      this.playerVel.z += (airMove.z - this.playerVel.z) * Math.min(1, 3.6 * dt);
 
       // Smooth mecha gravity acceleration (stronger dive when pressing Ctrl/Down)
       const gravity = inp.moveY < -0.1 ? 66 : 36;
@@ -1240,6 +1263,27 @@ export class RoboRealmEngine {
       this.playerRig.root.visible = this.cameraMode === 'tps';
     }
 
+    // Update Continuous Metallic Jet Turbine, Afterburner Rumble & Dive Wind Rush Audio
+    const thrustAudioLevel =
+      this.quickBoostTimer > 0
+        ? 1.35
+        : this.divePullupTimer > 0
+          ? 1.18
+          : isBoosting || abClimbThrusting
+            ? 1.0
+            : ecoThrusting
+              ? 0.42 + Math.max(0, inp.moveY) * 0.25
+              : !this.playerGrounded && !this.playerFalling
+                ? 0.16
+                : 0;
+    const diveSpeedRatio = !this.playerGrounded && this.playerVel.y < -6 ? Math.min(1, Math.abs(this.playerVel.y) / 68) : 0;
+    audio.updateFlightAudio({
+      active: !this.combatEnded && (thrustAudioLevel > 0.05 || diveSpeedRatio > 0.08),
+      thrustLevel: thrustAudioLevel,
+      diveSpeed: diveSpeedRatio,
+      pullupActive: this.divePullupTimer > 0,
+    });
+
     // 4. Camera Placement (Genshin Overdrive Cut-in Orbit, Dynamic TPS Chase, & Cockpit View + Shake)
     const inCutin = this.overdriveCutinTimer > 0;
     const cutProg = inCutin ? 1 - this.overdriveCutinTimer / this.overdriveCutinDuration : 0;
@@ -1304,16 +1348,24 @@ export class RoboRealmEngine {
       focusPoint.y += 1.2;
       this.camera.lookAt(focusPoint);
     } else {
-      const camBack = this.quickBoostTimer > 0 ? 15.8 : this.playerGrounded ? 12.2 : 13.6;
+      // Dynamic Jet-Chase Camera Vertical Spring Lag (trails BELOW when rocketing up, ABOVE when diving down!)
+      const targetVertLag = this.playerGrounded
+        ? 0
+        : Math.max(-3.8, Math.min(4.6, -this.playerVel.y * 0.082));
+      this.camVertLag += (targetVertLag - this.camVertLag) * Math.min(1, 5.2 * rawDt);
+
+      const speedPullBack = this.divePullupTimer > 0 ? 1.8 : this.playerFalling ? 1.6 : abClimbThrusting ? 1.3 : 0;
+      const camBack = (this.quickBoostTimer > 0 ? 15.8 : this.playerGrounded ? 12.2 : 13.6) + speedPullBack;
       const camPos = this.playerPos
         .clone()
         .addScaledVector(forward, -camBack)
         .addScaledVector(right, 2.2);
-      camPos.y += this.playerGrounded ? 3.4 : 4.3;
+      camPos.y += (this.playerGrounded ? 3.4 : 4.1) + this.camVertLag;
       camPos.x += shakeX;
       camPos.y += shakeY;
-      this.camera.position.lerp(camPos, Math.min(1, 16 * rawDt));
+      this.camera.position.lerp(camPos, Math.min(1, 10.5 * rawDt));
       const aimFocus = this.playerPos.clone().addScaledVector(forward, 110);
+      aimFocus.y += this.camVertLag * 0.35;
       this.camera.lookAt(aimFocus);
     }
 
