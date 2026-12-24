@@ -982,7 +982,8 @@ export class RoboRealmEngine {
       this.divePullupIntensity = Math.min(1, diveSpeed / 52);
       this.divePullupDuration = this.quickBoostTimer > 0 ? 0.42 : 0.58 + this.divePullupIntensity * 0.24;
       this.divePullupTimer = this.divePullupDuration;
-      this.triggerCameraShake(0.28, 0.24 * this.divePullupIntensity);
+      this.cameraShakeTimer = Math.max(this.cameraShakeTimer, 0.28);
+      this.cameraShakeAmp = Math.max(this.cameraShakeAmp, 0.24 * this.divePullupIntensity);
       audio.playDivePullup(this.divePullupIntensity);
 
       // Retro-fire shockwave from foot thrusters + high-G wingtip vapor ring!
