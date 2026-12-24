@@ -37,17 +37,13 @@ export class TouchControlsUI {
         <div id="touch-knob" class="touch-stick-knob"></div>
       </div>
 
-      <div class="touch-alt-col">
-        <button id="tbtn-up" class="touch-px-btn alt-btn">UP</button>
-        <button id="tbtn-down" class="touch-px-btn alt-btn">DN</button>
-      </div>
-
       <div class="touch-top-utils">
         <button id="tbtn-auto" class="touch-px-btn util-btn">AUTO</button>
         <button id="tbtn-cam" class="touch-px-btn util-btn">CAM</button>
       </div>
 
       <div class="touch-btn-pad">
+        <button id="tbtn-up" class="touch-px-btn alt-up">UP</button>
         <button id="tbtn-over" class="touch-px-btn over">OVR</button>
         <button id="tbtn-missile" class="touch-px-btn missile">MSL</button>
         <button id="tbtn-blade" class="touch-px-btn blade">BLD</button>
@@ -235,8 +231,84 @@ export class TouchControlsUI {
 
     bindHold('tbtn-fire', 'fire', true);
     bindHold('tbtn-missile', 'missile', true);
-    bindHold('tbtn-up', 'up', false);
-    bindHold('tbtn-down', 'down', false);
+
+    // Smart Right-Side Altitude Button: Hold = Fly Up (UP), Swipe Down >= 22px = Fast Dive (DN)!
+    const upEl = this.container.querySelector('#tbtn-up') as HTMLElement;
+    let upTouchId: number | null = null;
+    let upStartY = 0;
+    let isDiving = false;
+
+    const setAltState = (upOn: boolean, downOn: boolean) => {
+      this.input.setTouchButton('up', upOn);
+      this.input.setTouchButton('down', downOn);
+      isDiving = downOn;
+      upEl.classList.toggle('diving', downOn);
+      upEl.textContent = downOn ? 'DN' : 'UP';
+    };
+
+    upEl.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      if (upTouchId === null && e.changedTouches.length > 0) {
+        const t = e.changedTouches[0];
+        upTouchId = t.identifier;
+        upStartY = t.clientY;
+        upEl.classList.add('pressed');
+        setAltState(true, false);
+      }
+    }, { passive: false });
+
+    upEl.addEventListener('touchmove', (e) => {
+      if (upTouchId === null) return;
+      e.preventDefault();
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (t.identifier === upTouchId) {
+          const dy = t.clientY - upStartY;
+          if (!isDiving && dy > 22) {
+            setAltState(false, true);
+          } else if (isDiving && dy <= 14) {
+            setAltState(true, false);
+          }
+        }
+      }
+    }, { passive: false });
+
+    const endAltTouch = (e: TouchEvent) => {
+      e.preventDefault();
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === upTouchId) {
+          upTouchId = null;
+          upEl.classList.remove('pressed');
+          setAltState(false, false);
+        }
+      }
+    };
+    upEl.addEventListener('touchend', endAltTouch, { passive: false });
+    upEl.addEventListener('touchcancel', endAltTouch, { passive: false });
+
+    let upMouseDown = false;
+    upEl.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      upMouseDown = true;
+      upStartY = e.clientY;
+      upEl.classList.add('pressed');
+      setAltState(true, false);
+    });
+    upEl.addEventListener('mousemove', (e) => {
+      if (!upMouseDown) return;
+      const dy = e.clientY - upStartY;
+      if (!isDiving && dy > 22) setAltState(false, true);
+      else if (isDiving && dy <= 14) setAltState(true, false);
+    });
+    const endAltMouse = (e: MouseEvent) => {
+      if (!upMouseDown) return;
+      e.preventDefault();
+      upMouseDown = false;
+      upEl.classList.remove('pressed');
+      setAltState(false, false);
+    };
+    upEl.addEventListener('mouseup', endAltMouse);
+    upEl.addEventListener('mouseleave', endAltMouse);
 
     // Merged DASH / BOOST Button (Genshin Sprint/Dash style: Tap = Quick Dash, Hold >= 150ms = Boost + Drag Aim!)
     const boostEl = this.container.querySelector('#tbtn-boost') as HTMLElement;
