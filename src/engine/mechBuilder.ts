@@ -645,9 +645,10 @@ export function animateMechRig(rig: MechRig, p: MechAnimParams, dt: number): voi
     return;
   }
 
-  // Ensure body.rotation.y smoothly returns to 0 after a 360-degree spin combo
+  // Smoothly reset spin rotation & blade scale after acrobatic melee combos
   if (p.meleeTimer <= 0) {
-    rig.body.rotation.y = lerp(rig.body.rotation.y, 0, s * 1.5);
+    rig.body.rotation.y = lerp(rig.body.rotation.y, 0, s * 1.6);
+    rig.meleeBlade.scale.set(1, 1, 1);
   }
 
   // 3. ACTIVE COMBAT: WALK CYCLE vs FALLING vs AERIAL HOVER vs HIGH-SPEED BOOST
@@ -796,76 +797,117 @@ export function animateMechRig(rig: MechRig, p: MechAnimParams, dt: number): voi
   rig.rightArm.shoulder.rotation.z = lerp(rig.rightArm.shoulder.rotation.z, fallArmZ, s);
   rig.rightArm.elbow.rotation.x = lerp(rig.rightArm.elbow.rotation.x, 0.62 + p.recoil * 0.48, s * 1.6);
 
-  // Left Arm & Full-Body Keyframe 3-Hit Melee Combo OR wind-stabilizing raise when falling!
+  // Left Arm & Full-Body Starward / GVG Acrobatic 3-Hit Melee Choreography!
   rig.meleeBlade.visible = p.meleeTimer > 0;
   if (p.meleeTimer > 0) {
-    const dur = Math.max(0.18, p.meleeDuration ?? 0.3);
+    const dur = Math.max(0.22, p.meleeDuration ?? 0.34);
     const rawProg = Math.max(0, Math.min(1, 1 - p.meleeTimer / dur));
     const step = p.meleeComboStep ?? 0;
 
-    // Snappy anime timing curve: quick anticipation (0..0.18), explosive swing (0.18..0.68), follow-through hold (0.68..1)
+    // Oversized glowing anime beam blade scale during active slash!
+    const bladePulse = 0.85 + Math.sin(rawProg * Math.PI) * 0.45;
+    if (step === 2) {
+      rig.meleeBlade.scale.set(2.0, 2.0, 2.9 * bladePulse);
+    } else {
+      rig.meleeBlade.scale.set(1.5, 1.5, 2.25 * bladePulse);
+    }
+
+    // Snappy GVG timing: tight wind-up (0..0.15) -> hyper-fast strike (0.15..0.62) -> stylish pose hold (0.62..1)
     const swing =
-      rawProg < 0.18
-        ? -0.15 * easeInOutQuad(rawProg / 0.18)
-        : rawProg < 0.68
-          ? -0.15 + 1.15 * easeOutCubic((rawProg - 0.18) / 0.5)
+      rawProg < 0.15
+        ? -0.22 * easeInOutQuad(rawProg / 0.15)
+        : rawProg < 0.62
+          ? -0.22 + 1.22 * easeOutCubic((rawProg - 0.15) / 0.47)
           : 1.0;
 
     if (step === 0) {
-      // HIT 1: High-speed Horizontal Cross-Slash (left-to-right torso whip + right arm counterbalance)
-      rig.body.rotation.x = -0.24;
-      rig.body.rotation.y = 0;
-      rig.torso.rotation.x = -0.14;
-      rig.torso.rotation.y = -0.92 + swing * 1.95;
-      rig.leftArm.shoulder.rotation.x = 1.35 - swing * 0.35;
-      rig.leftArm.shoulder.rotation.y = -1.25 + swing * 2.65;
-      rig.leftArm.shoulder.rotation.z = -0.78 + swing * 0.48;
-      rig.leftArm.elbow.rotation.x = 0.18 + Math.sin(Math.max(0, swing) * Math.PI) * 0.38;
+      // HIT 1 (Starward / GVG Dash-In Diagonal Cross Cleave):
+      // Deep forward lean + banking roll + trailing jet-legs + full-torso whip slash!
+      rig.body.rotation.x = -0.46;
+      rig.body.rotation.y = -0.35 + swing * 0.65;
+      rig.body.rotation.z = -0.38 + swing * 0.68;
+      rig.torso.rotation.x = -0.22;
+      rig.torso.rotation.y = -1.15 + swing * 2.35;
+      rig.head.rotation.y = 0.45 - swing * 0.6;
 
-      rig.rightArm.shoulder.rotation.x = -0.35 - swing * 0.3;
-      rig.rightArm.shoulder.rotation.z = 0.42;
-      rig.leftWingPivot.rotation.y = -0.45;
-      rig.rightWingPivot.rotation.y = 0.45;
-    } else if (step === 1) {
-      // HIT 2: Explosive Rising Diagonal Uppercut Slash (low crouch -> skyward cleave!)
-      rig.body.rotation.x = -0.32 + swing * 0.52;
-      rig.body.rotation.y = 0;
-      rig.torso.rotation.x = -0.28 + swing * 0.56;
-      rig.torso.rotation.y = 0.75 - swing * 1.55;
-      rig.leftArm.shoulder.rotation.x = -0.55 + swing * 2.65;
-      rig.leftArm.shoulder.rotation.y = 0.65 - swing * 1.45;
-      rig.leftArm.shoulder.rotation.z = -0.35 - swing * 0.45;
-      rig.leftArm.elbow.rotation.x = 0.55 - swing * 0.35;
+      rig.leftArm.shoulder.rotation.x = 1.55 - swing * 0.65;
+      rig.leftArm.shoulder.rotation.y = -1.4 + swing * 2.9;
+      rig.leftArm.shoulder.rotation.z = -0.92 + swing * 0.62;
+      rig.leftArm.elbow.rotation.x = 0.12 + Math.sin(Math.max(0, swing) * Math.PI) * 0.35;
 
-      rig.rightArm.shoulder.rotation.x = 0.25 - swing * 0.6;
-      rig.rightArm.shoulder.rotation.z = 0.55;
-      rig.leftLeg.hip.rotation.x = 0.65 - swing * 0.7;
-      rig.leftLeg.knee.rotation.x = -1.05 + swing * 0.7;
-      rig.leftWingPivot.rotation.y = -0.58;
-      rig.rightWingPivot.rotation.y = 0.58;
-    } else {
-      // HIT 3: 360° Aerial Whirlwind Spin Finisher!
-      const spinAngle = easeOutCubic(rawProg) * Math.PI * 2;
-      rig.body.rotation.y = spinAngle;
-      rig.body.rotation.x = -0.36;
-      rig.body.rotation.z = Math.sin(rawProg * Math.PI) * 0.28;
-      rig.torso.rotation.x = -0.2;
-      rig.torso.rotation.y = 0.45;
+      // Right arm flung back for dramatic anime silhouette
+      rig.rightArm.shoulder.rotation.x = -0.68 - swing * 0.35;
+      rig.rightArm.shoulder.rotation.z = 0.68;
+      rig.rightArm.elbow.rotation.x = 0.42;
 
-      // Blade held wide horizontally like a beam cyclone!
-      rig.leftArm.shoulder.rotation.x = 1.45;
-      rig.leftArm.shoulder.rotation.y = -0.35;
-      rig.leftArm.shoulder.rotation.z = -1.15;
-      rig.leftArm.elbow.rotation.x = 0.15;
-
-      rig.rightArm.shoulder.rotation.x = 0.45;
-      rig.rightArm.shoulder.rotation.z = 0.95;
-      rig.leftLeg.hip.rotation.x = 0.85;
+      // Asymmetric flying kick/dash-in legs
+      rig.leftLeg.hip.rotation.set(0.82, 0, -0.18);
       rig.leftLeg.knee.rotation.x = -1.25;
-      rig.rightLeg.hip.rotation.x = -0.35;
-      rig.rightLeg.knee.rotation.x = -0.55;
-      rig.leftWingPivot.rotation.y = -0.78;
-      rig.rightWingPivot.rotation.y = 0.78;
+      rig.rightLeg.hip.rotation.set(-0.62, 0, 0.22);
+      rig.rightLeg.knee.rotation.x = -0.25;
+
+      rig.leftWingPivot.rotation.y = -0.68;
+      rig.rightWingPivot.rotation.y = 0.68;
+    } else if (step === 1) {
+      // HIT 2 (Starward Aerial Somersault Rising Slash!):
+      // Full 360-degree vertical somersault flip carving an upward wheel of beam light!
+      const flipAngle = -easeOutCubic(rawProg) * Math.PI * 2;
+      rig.body.rotation.x = flipAngle;
+      rig.body.rotation.y = 0.25;
+      rig.body.rotation.z = 0.22 * Math.sin(rawProg * Math.PI);
+      rig.torso.rotation.x = 0.28;
+      rig.torso.rotation.y = -0.35;
+
+      // Blade held straight overhead/forward forming a vertical buzzsaw arc during flip
+      rig.leftArm.shoulder.rotation.x = 2.45;
+      rig.leftArm.shoulder.rotation.y = -0.15;
+      rig.leftArm.shoulder.rotation.z = -0.28;
+      rig.leftArm.elbow.rotation.x = 0.12;
+
+      rig.rightArm.shoulder.rotation.x = -0.45;
+      rig.rightArm.shoulder.rotation.z = 0.78;
+      rig.rightArm.elbow.rotation.x = 0.65;
+
+      // Tightly tucked somersault knees
+      rig.leftLeg.hip.rotation.set(1.15, 0, -0.16);
+      rig.leftLeg.knee.rotation.x = -1.55;
+      rig.rightLeg.hip.rotation.set(0.95, 0, 0.16);
+      rig.rightLeg.knee.rotation.x = -1.45;
+
+      rig.leftWingPivot.rotation.y = -0.82;
+      rig.rightWingPivot.rotation.y = 0.82;
+    } else {
+      // HIT 3 (Starward 720° Hyper-Cyclone Finisher!):
+      // Blazing double-rotation aerial spin slamming enemy away with massive energy rings!
+      const spinAngle = easeOutCubic(rawProg) * Math.PI * 4;
+      rig.body.rotation.y = spinAngle;
+      rig.body.rotation.x = -0.44;
+      rig.body.rotation.z = 0.32 * Math.sin(rawProg * Math.PI);
+      rig.torso.rotation.x = -0.26;
+      rig.torso.rotation.y = 0.55;
+
+      rig.leftArm.shoulder.rotation.x = 1.48;
+      rig.leftArm.shoulder.rotation.y = -0.4;
+      rig.leftArm.shoulder.rotation.z = -1.25;
+      rig.leftArm.elbow.rotation.x = 0.1;
+
+      rig.rightArm.shoulder.rotation.x = 0.52;
+      rig.rightArm.shoulder.rotation.z = 1.15;
+      rig.rightArm.elbow.rotation.x = 0.2;
+
+      rig.leftLeg.hip.rotation.set(0.98, 0, -0.2);
+      rig.leftLeg.knee.rotation.x = -1.35;
+      rig.rightLeg.hip.rotation.set(-0.48, 0, 0.24);
+      rig.rightLeg.knee.rotation.x = -0.45;
+
+      rig.leftWingPivot.rotation.y = -0.92;
+      rig.rightWingPivot.rotation.y = 0.92;
+    }
+
+    // Roar thrusters at max during melee choreography
+    for (const flame of rig.thrusterFlames) {
+      flame.visible = true;
+      flame.scale.set(1.4, 3.1 + Math.sin(t * 45) * 0.35, 1.4);
     }
   } else if (isFalling) {
     // Raise left arm outward to balance in the falling wind!

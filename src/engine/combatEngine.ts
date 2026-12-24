@@ -189,6 +189,7 @@ export class RoboRealmEngine {
   private meleeSlashDuration = 0.3;
   private meleeComboStep = 0;
   private meleeComboWindow = 0;
+  private meleeFocusTarget: EnemyEntity | null = null;
   private hitstopTimer = 0;
   private slowMoTimer = 0;
   private cameraShakeTimer = 0;
@@ -373,6 +374,7 @@ export class RoboRealmEngine {
     this.lockSwitchCooldown = 0;
     this.meleeComboStep = 0;
     this.meleeComboWindow = 0;
+    this.meleeFocusTarget = null;
     this.hitstopTimer = 0;
     this.slowMoTimer = 0;
     this.cameraShakeTimer = 0;
@@ -1176,8 +1178,30 @@ export class RoboRealmEngine {
       const lookTarget = this.camera.position.clone().addScaledVector(forward, 100);
       this.camera.lookAt(lookTarget);
       this.camera.rotation.z += -inp.moveX * 0.12;
+    } else if (this.meleeSlashTimer > 0) {
+      // Starward / GVG Dynamic Side-Angle Melee Camera (changes angle per combo hit!)
+      const sideSign = this.meleeComboStep === 1 ? -1 : 1;
+      const sideDist = this.meleeComboStep === 2 ? 7.2 : 6.4;
+      const backDist = this.meleeComboStep === 2 ? 11.4 : 9.4;
+      const camHeight = this.meleeComboStep === 1 ? 1.4 : this.meleeComboStep === 2 ? 4.8 : 2.6;
+
+      const camPos = this.playerPos
+        .clone()
+        .addScaledVector(forward, -backDist)
+        .addScaledVector(right, sideDist * sideSign);
+      camPos.y += camHeight;
+      camPos.x += shakeX;
+      camPos.y += shakeY;
+      this.camera.position.lerp(camPos, Math.min(1, 14 * rawDt));
+
+      const focusPoint =
+        this.meleeFocusTarget && this.meleeFocusTarget.hp > 0
+          ? this.playerPos.clone().lerp(this.meleeFocusTarget.pos, 0.38)
+          : this.playerPos.clone().addScaledVector(forward, 14);
+      focusPoint.y += 1.2;
+      this.camera.lookAt(focusPoint);
     } else {
-      const camBack = this.meleeSlashTimer > 0 ? 14.8 : this.quickBoostTimer > 0 ? 15.8 : this.playerGrounded ? 12.2 : 13.6;
+      const camBack = this.quickBoostTimer > 0 ? 15.8 : this.playerGrounded ? 12.2 : 13.6;
       const camPos = this.playerPos
         .clone()
         .addScaledVector(forward, -camBack)
@@ -1615,19 +1639,19 @@ export class RoboRealmEngine {
     this.meleeComboWindow = step === 2 ? 0 : 1.35;
 
     const isFinisher = step === 2;
-    this.meleeSlashDuration = isFinisher ? 0.42 : 0.28;
+    this.meleeSlashDuration = isFinisher ? 0.48 : step === 1 ? 0.38 : 0.32;
     this.meleeSlashTimer = this.meleeSlashDuration;
     this.meleeCooldown = isFinisher ? st.fireRate : Math.min(0.28, st.fireRate * 0.42);
-    this.invulnTimer = isFinisher ? 0.45 : 0.3;
+    this.invulnTimer = isFinisher ? 0.5 : 0.34;
     this.playerGrounded = false;
     this.landingTimer = 0;
 
-    const maxLungeDist = st.kind === 'lance' ? 115 : st.kind === 'bunker' ? 75 : 92;
+    const maxLungeDist = st.kind === 'lance' ? 125 : st.kind === 'bunker' ? 85 : 108;
     let lungeTarget: EnemyEntity | null = null;
     if (
       this.lockedTarget &&
       this.lockedTarget.hp > 0 &&
-      this.lockedTarget.pos.distanceTo(this.playerPos) <= maxLungeDist * 1.25
+      this.lockedTarget.pos.distanceTo(this.playerPos) <= maxLungeDist * 1.3
     ) {
       lungeTarget = this.lockedTarget;
     } else {
@@ -1640,15 +1664,36 @@ export class RoboRealmEngine {
         }
       }
     }
+    this.meleeFocusTarget = lungeTarget;
 
+    const colTrail = this.currentLoadout.colors.energy;
     const lungeDir = lungeTarget ? lungeTarget.pos.clone().sub(this.playerPos).normalize() : forward.clone();
-    this.quickBoostTimer = isFinisher ? 0.3 : st.kind === 'lance' ? 0.28 : 0.2;
+
+    // Starward Homing Snap + Ghost Afterimage Trail right into optimal blade distance!
+    if (lungeTarget) {
+      const distToTgt = lungeTarget.pos.distanceTo(this.playerPos);
+      const stopDist = Math.max(9.5, lungeTarget.radius + 7.5);
+      if (distToTgt > stopDist) {
+        const startPos = this.playerPos.clone();
+        const snapAdvance = Math.min(distToTgt - stopDist, 42);
+        this.playerPos.addScaledVector(lungeDir, snapAdvance);
+        // Spawn 4 glowing afterimage rings along the high-speed blink path!
+        for (let g = 0; g < 4; g++) {
+          const gp = startPos.clone().lerp(this.playerPos, g / 4);
+          this.spawnParticle('ring', gp, new THREE.Vector3(), 0.24, 1.8, 7.5, colTrail);
+        }
+      }
+      // Face target directly for razor-sharp anime strike alignment
+      this.playerYaw = Math.atan2(-lungeDir.x, -lungeDir.z);
+    }
+
+    this.quickBoostTimer = isFinisher ? 0.26 : 0.16;
     this.quickBoostDir.copy(lungeDir);
-    const lungeSpeed = (st.kind === 'lance' ? 235 : 195) * (isFinisher ? 1.12 : 1.0);
+    // Keep controlled close-range momentum when locked on target so mech stays glued during combo!
+    const lungeSpeed = lungeTarget ? (isFinisher ? 78 : 56) : (st.kind === 'lance' ? 220 : 175);
     this.playerVel.copy(lungeDir).multiplyScalar(lungeSpeed);
     if (step === 1) {
-      // Rising uppercut adds crisp upward aerial lift
-      this.playerVel.y += 28;
+      this.playerVel.y += 34;
     }
 
     if (st.kind === 'bunker' || isFinisher) {
@@ -1702,12 +1747,24 @@ export class RoboRealmEngine {
       this.spawnParticle('explosion', slashPos, new THREE.Vector3(), 0.4, 3.5, 16.0, '#ffd23f');
     }
 
-    const cleaveRange = (st.range ?? 54) * (isFinisher ? 0.96 : 0.72);
-    const dmgMult = isFinisher ? 1.45 : step === 1 ? 1.15 : 1.0;
+    const cleaveRange = (st.range ?? 54) * (isFinisher ? 1.0 : 0.78);
+    const dmgMult = isFinisher ? 1.5 : step === 1 ? 1.18 : 1.0;
     let landedHit = false;
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
       if (e.pos.distanceTo(this.playerPos) <= cleaveRange + e.radius) {
+        // Starward-style Stagger (Hit 1 & 2) & Explosive Blowback Launch (Hit 3 Finisher!)
+        e.fireCooldown = Math.max(e.fireCooldown, isFinisher ? 1.6 : 1.05);
+        if (isFinisher) {
+          e.vel.copy(lungeDir).multiplyScalar(145);
+          e.vel.y += 34;
+          this.spawnParticle('ring', e.pos.clone(), new THREE.Vector3(), 0.45, 3.5, 24.0, '#ffd23f');
+        } else if (step === 1) {
+          e.vel.multiplyScalar(0.2);
+          e.vel.y = 26;
+        } else {
+          e.vel.multiplyScalar(0.15);
+        }
         this.damageEnemy(e, st.damage * dmgMult * this.playerStats.meleeDamageMult, true);
         landedHit = true;
       }

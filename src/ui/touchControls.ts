@@ -37,6 +37,11 @@ export class TouchControlsUI {
         <div id="touch-knob" class="touch-stick-knob"></div>
       </div>
 
+      <div class="touch-alt-col">
+        <button id="tbtn-up" class="touch-px-btn alt-btn">UP</button>
+        <button id="tbtn-down" class="touch-px-btn alt-btn">DN</button>
+      </div>
+
       <div class="touch-top-utils">
         <button id="tbtn-auto" class="touch-px-btn util-btn">AUTO</button>
         <button id="tbtn-cam" class="touch-px-btn util-btn">CAM</button>
@@ -165,8 +170,8 @@ export class TouchControlsUI {
     lookZone.addEventListener('touchend', endLook);
     lookZone.addEventListener('touchcancel', endLook);
 
-    // Hold buttons with Drag-to-Aim (FIRE / MSL)
-    const bindHold = (id: string, key: 'fire' | 'missile', allowDragAim = true) => {
+    // Hold buttons with optional Drag-to-Aim (FIRE / MSL / UP / DN)
+    const bindHold = (id: string, key: 'fire' | 'missile' | 'up' | 'down', allowDragAim = true) => {
       const el = this.container.querySelector(`#${id}`) as HTMLElement;
       let activeTouchId: number | null = null;
       let lastX = 0;
@@ -230,6 +235,8 @@ export class TouchControlsUI {
 
     bindHold('tbtn-fire', 'fire', true);
     bindHold('tbtn-missile', 'missile', true);
+    bindHold('tbtn-up', 'up', false);
+    bindHold('tbtn-down', 'down', false);
 
     // Merged DASH / BOOST Button (Genshin Sprint/Dash style: Tap = Quick Dash, Hold >= 150ms = Boost + Drag Aim!)
     const boostEl = this.container.querySelector('#tbtn-boost') as HTMLElement;
