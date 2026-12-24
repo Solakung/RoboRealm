@@ -186,6 +186,17 @@ export class RoboRealmEngine {
   private meleeCooldown = 0;
   private overdriveCooldown = 0;
   private meleeSlashTimer = 0;
+  private meleeSlashDuration = 0.3;
+  private meleeComboStep = 0;
+  private meleeComboWindow = 0;
+  private hitstopTimer = 0;
+  private slowMoTimer = 0;
+  private cameraShakeTimer = 0;
+  private cameraShakeAmp = 0;
+  private overdriveCutinTimer = 0;
+  private readonly overdriveCutinDuration = 0.85;
+  private overdriveBeamFired = false;
+  private overdrivePendingDir = new THREE.Vector3(0, 0, -1);
   private quickBoostTimer = 0;
   private quickBoostDir = new THREE.Vector3();
   private invulnTimer = 0;
@@ -205,9 +216,11 @@ export class RoboRealmEngine {
   private cockpitAltInput = 0;
   private cockpitBootTimer = 1;
 
-  // Multi-lock state
+  // Multi-lock & Hard-Lock targeting state
   private lockQueue: EnemyEntity[] = [];
   private lockAccum = 0;
+  private lockedTarget: EnemyEntity | null = null;
+  private lockSwitchCooldown = 0;
 
   // Entities
   private enemies: EnemyEntity[] = [];
@@ -356,6 +369,16 @@ export class RoboRealmEngine {
     this.crates = [];
     this.escortMesh = null;
     this.lockQueue = [];
+    this.lockedTarget = null;
+    this.lockSwitchCooldown = 0;
+    this.meleeComboStep = 0;
+    this.meleeComboWindow = 0;
+    this.hitstopTimer = 0;
+    this.slowMoTimer = 0;
+    this.cameraShakeTimer = 0;
+    this.cameraShakeAmp = 0;
+    this.overdriveCutinTimer = 0;
+    this.overdriveBeamFired = false;
   }
 
   public enterTitleMode(loadout: MechLoadout): void {
@@ -792,22 +815,92 @@ export class RoboRealmEngine {
       return;
     }
 
+    // Cinematic Time Dilation: Hitstop freeze -> Overdrive Cut-in slow-mo -> Finisher slow-mo
+    const rawDt = dt;
+    let timeScale = 1.0;
+    if (this.hitstopTimer > 0) {
+      this.hitstopTimer = Math.max(0, this.hitstopTimer - rawDt);
+      timeScale = 0.04;
+    } else if (this.overdriveCutinTimer > 0) {
+      this.overdriveCutinTimer = Math.max(0, this.overdriveCutinTimer - rawDt);
+      const cutProg = 1 - this.overdriveCutinTimer / this.overdriveCutinDuration;
+      timeScale = cutProg < 0.68 ? 0.14 : 0.72;
+      if (!this.overdriveBeamFired && cutProg >= 0.68) {
+        this.overdriveBeamFired = true;
+        this.releaseOverdriveVolley();
+      }
+      // Ambient energy sparks gathering around mech during cut-in
+      if (cutProg < 0.68 && Math.random() < 0.55) {
+        const energyCol = this.currentLoadout.colors.energy;
+        const off = new THREE.Vector3((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 10, (Math.random() - 0.5) * 14);
+        this.spawnParticle('spark', this.playerPos.clone().add(off), off.clone().multiplyScalar(-2.4), 0.22, 1.4, 0.2, energyCol);
+      }
+    } else if (this.slowMoTimer > 0) {
+      this.slowMoTimer = Math.max(0, this.slowMoTimer - rawDt);
+      timeScale = 0.28;
+    }
+
+    dt = rawDt * timeScale;
+    this.cameraShakeTimer = Math.max(0, this.cameraShakeTimer - rawDt);
+    this.meleeComboWindow = Math.max(0, this.meleeComboWindow - rawDt);
+
     this.missionTime += dt;
     this.primaryCooldown = Math.max(0, this.primaryCooldown - dt);
     this.missileCooldown = Math.max(0, this.missileCooldown - dt);
-    this.meleeCooldown = Math.max(0, this.meleeCooldown - dt);
+    this.meleeCooldown = Math.max(0, this.meleeCooldown - rawDt);
     this.overdriveCooldown = Math.max(0, this.overdriveCooldown - dt);
     this.meleeSlashTimer = Math.max(0, this.meleeSlashTimer - dt);
     this.landingTimer = Math.max(0, this.landingTimer - dt);
     this.quickBoostTimer = Math.max(0, this.quickBoostTimer - dt);
-    this.invulnTimer = Math.max(0, this.invulnTimer - dt);
-    this.damageFlash = Math.max(0, this.damageFlash - dt * 2.6);
-    this.hitMarkerTimer = Math.max(0, this.hitMarkerTimer - dt);
-    this.recoilBloom = Math.max(0, this.recoilBloom - dt * 5.2);
+    this.invulnTimer = Math.max(0, this.invulnTimer - rawDt);
+    this.damageFlash = Math.max(0, this.damageFlash - rawDt * 2.6);
+    this.hitMarkerTimer = Math.max(0, this.hitMarkerTimer - rawDt);
+    this.recoilBloom = Math.max(0, this.recoilBloom - rawDt * 5.2);
+    this.lockSwitchCooldown = Math.max(0, this.lockSwitchCooldown - rawDt);
 
-    // 1. Camera Look & Steering
-    this.playerYaw -= inp.lookDeltaX;
-    this.playerPitch = Math.max(-1.15, Math.min(1.15, this.playerPitch - inp.lookDeltaY));
+    if (inp.lockTogglePressed && !this.combatEnded) {
+      this.toggleTargetLock();
+    }
+    if (inp.lockSwitchDir !== 0 && this.lockedTarget && !this.combatEnded) {
+      this.switchLockTarget(inp.lockSwitchDir);
+    }
+
+    // Validate active Hard-Lock target (auto-reacquire if defeated)
+    if (this.lockedTarget && (this.lockedTarget.hp <= 0 || !this.enemies.includes(this.lockedTarget))) {
+      this.lockedTarget = this.findNearestLockableEnemy(460);
+    }
+
+    // 1. Camera Look & Steering (Hard-Lock Auto-Track vs Free Look)
+    if (this.lockedTarget) {
+      const toTarget = this.lockedTarget.pos.clone().sub(this.playerPos);
+      const dist = toTarget.length();
+      if (dist > 560) {
+        this.lockedTarget = null;
+        this.playerYaw -= inp.lookDeltaX;
+        this.playerPitch = Math.max(-1.15, Math.min(1.15, this.playerPitch - inp.lookDeltaY));
+      } else {
+        const desiredYaw = Math.atan2(-toTarget.x, -toTarget.z);
+        const sinPitch = Math.max(-1, Math.min(1, toTarget.y / Math.max(0.001, dist)));
+        const desiredPitch = Math.max(-1.12, Math.min(1.12, Math.asin(sinPitch)));
+
+        let yawDiff = desiredYaw - this.playerYaw;
+        while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+        while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+
+        const trackSpeed = Math.min(1, 10.0 * dt);
+        this.playerYaw += yawDiff * trackSpeed;
+        this.playerPitch += (desiredPitch - this.playerPitch) * trackSpeed;
+
+        // Flick camera left/right firmly while locked to switch targets
+        if (this.lockSwitchCooldown <= 0 && Math.abs(inp.lookDeltaX) > 0.14) {
+          this.switchLockTarget(inp.lookDeltaX > 0 ? 1 : -1);
+          this.lockSwitchCooldown = 0.28;
+        }
+      }
+    } else {
+      this.playerYaw -= inp.lookDeltaX;
+      this.playerPitch = Math.max(-1.15, Math.min(1.15, this.playerPitch - inp.lookDeltaY));
+    }
 
     const forward = new THREE.Vector3(
       -Math.sin(this.playerYaw) * Math.cos(this.playerPitch),
@@ -1026,8 +1119,14 @@ export class RoboRealmEngine {
           quickBoosting: this.quickBoostTimer > 0,
           recoil: this.recoilBloom,
           meleeTimer: this.meleeSlashTimer,
+          meleeDuration: this.meleeSlashDuration,
+          meleeComboStep: this.meleeComboStep,
+          overdriveCutinRatio:
+            this.overdriveCutinTimer > 0
+              ? 1 - this.overdriveCutinTimer / this.overdriveCutinDuration
+              : 0,
         },
-        dt
+        this.overdriveCutinTimer > 0 ? rawDt : dt
       );
       if (this.playerGrounded && Math.floor(this.playerRig.animPhase / Math.PI) !== prevStepIdx) {
         audio.playFootstep(Math.floor(this.playerRig.animPhase / Math.PI));
@@ -1036,33 +1135,70 @@ export class RoboRealmEngine {
       this.playerRig.root.visible = this.cameraMode === 'tps';
     }
 
-    // 4. Camera Placement (TPS Dynamic Chase vs Cockpit View with landing crouch jolt)
-    const targetFov = this.quickBoostTimer > 0 ? 78 : isBoosting ? 71 : this.playerFalling ? 67 : 64;
-    this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, 8 * dt);
+    // 4. Camera Placement (Genshin Overdrive Cut-in Orbit, Dynamic TPS Chase, & Cockpit View + Shake)
+    const inCutin = this.overdriveCutinTimer > 0;
+    const cutProg = inCutin ? 1 - this.overdriveCutinTimer / this.overdriveCutinDuration : 0;
+    const targetFov = inCutin
+      ? cutProg < 0.68
+        ? 46
+        : 84
+      : this.meleeSlashTimer > 0
+        ? 76
+        : this.quickBoostTimer > 0
+          ? 78
+          : isBoosting
+            ? 71
+            : this.playerFalling
+              ? 67
+              : 64;
+    this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, 11 * rawDt);
     this.camera.updateProjectionMatrix();
 
-    if (this.cameraMode === 'cockpit') {
-      const shake = this.damageFlash > 0.1 ? (Math.random() - 0.5) * 0.45 : 0;
+    const shakeMag =
+      (this.cameraShakeTimer > 0 ? this.cameraShakeAmp * Math.min(1, this.cameraShakeTimer * 5) : 0) +
+      (this.damageFlash > 0.1 ? 0.35 : 0);
+    const shakeX = shakeMag > 0 ? (Math.random() - 0.5) * shakeMag : 0;
+    const shakeY = shakeMag > 0 ? (Math.random() - 0.5) * shakeMag : 0;
+
+    if (inCutin && this.cameraMode === 'tps' && cutProg < 0.78) {
+      // Dramatic front-3/4 cinematic hero orbit zooming in on the mech!
+      const orbitAngle = this.playerYaw + Math.PI + (cutProg - 0.32) * 0.95;
+      const orbitDist = cutProg < 0.68 ? 9.8 - cutProg * 2.2 : 11.5;
+      const camX = this.playerPos.x - Math.sin(orbitAngle) * orbitDist + shakeX;
+      const camZ = this.playerPos.z - Math.cos(orbitAngle) * orbitDist;
+      const camY = this.playerPos.y + 1.6 + Math.sin(cutProg * Math.PI) * 0.9 + shakeY;
+      this.camera.position.lerp(new THREE.Vector3(camX, camY, camZ), Math.min(1, 14 * rawDt));
+      const heroFocus = this.playerPos.clone().add(new THREE.Vector3(0, 1.35, 0));
+      this.camera.lookAt(heroFocus);
+    } else if (this.cameraMode === 'cockpit') {
       const landDip = Math.min(1, this.landingTimer / 0.34) * -0.75;
-      this.camera.position.set(this.playerPos.x + shake, this.playerPos.y + 1.9 + landDip + shake, this.playerPos.z);
+      this.camera.position.set(this.playerPos.x + shakeX, this.playerPos.y + 1.9 + landDip + shakeY, this.playerPos.z);
       const lookTarget = this.camera.position.clone().addScaledVector(forward, 100);
       this.camera.lookAt(lookTarget);
       this.camera.rotation.z += -inp.moveX * 0.12;
     } else {
-      const camBack = this.quickBoostTimer > 0 ? 15.8 : this.playerGrounded ? 12.2 : 13.6;
+      const camBack = this.meleeSlashTimer > 0 ? 14.8 : this.quickBoostTimer > 0 ? 15.8 : this.playerGrounded ? 12.2 : 13.6;
       const camPos = this.playerPos
         .clone()
         .addScaledVector(forward, -camBack)
         .addScaledVector(right, 2.2);
       camPos.y += this.playerGrounded ? 3.4 : 4.3;
-      this.camera.position.lerp(camPos, Math.min(1, 16 * dt));
+      camPos.x += shakeX;
+      camPos.y += shakeY;
+      this.camera.position.lerp(camPos, Math.min(1, 16 * rawDt));
       const aimFocus = this.playerPos.clone().addScaledVector(forward, 110);
       this.camera.lookAt(aimFocus);
     }
 
     // 5. Weapons
+    const autoFireActive =
+      inp.autoFireEnabled &&
+      ((this.lockedTarget !== null && this.lockedTarget.pos.distanceTo(this.playerPos) <= 440) ||
+        this.findBestTargetInCone(0.24) !== null);
+    const wantsFire = inp.firePrimary || autoFireActive;
+
     if (!this.combatEnded) {
-      if (inp.firePrimary && this.primaryCooldown <= 0) {
+      if (wantsFire && this.primaryCooldown <= 0) {
         this.firePrimaryWeapon(forward);
       }
 
@@ -1074,7 +1210,9 @@ export class RoboRealmEngine {
           this.fireMissileBarrage();
           this.cockpitMissileFlash = 1.0;
         } else if (this.missileCooldown <= 0 && this.enemies.length > 0) {
-          const nearest = this.findBestTargetInCone(0.42);
+          const nearest =
+            (this.lockedTarget && this.lockedTarget.hp > 0 ? this.lockedTarget : null) ??
+            this.findBestTargetInCone(0.42);
           if (nearest) {
             this.lockQueue = [nearest, nearest];
             this.fireMissileBarrage();
@@ -1095,7 +1233,7 @@ export class RoboRealmEngine {
     this.cockpitStickY += (targetStickY - this.cockpitStickY) * stickLerp;
     this.cockpitThrottle += (targetThrottle - this.cockpitThrottle) * Math.min(1, dt * 11);
     this.cockpitStrafeX += (inp.moveX - this.cockpitStrafeX) * stickLerp;
-    this.cockpitFiring = inp.firePrimary && !this.combatEnded;
+    this.cockpitFiring = wantsFire && !this.combatEnded;
     this.cockpitMissileHold = inp.missileHold && !this.combatEnded;
     this.cockpitMissileFlash = Math.max(0, this.cockpitMissileFlash - dt * 3.5);
     this.cockpitAltInput = inp.moveY;
@@ -1219,6 +1357,78 @@ export class RoboRealmEngine {
     }
   }
 
+  private findNearestLockableEnemy(maxRange = 480): EnemyEntity | null {
+    let best: EnemyEntity | null = null;
+    let bestDist = maxRange;
+    for (const e of this.enemies) {
+      if (e.hp <= 0) continue;
+      const d = e.pos.distanceTo(this.playerPos);
+      if (d < bestDist) {
+        bestDist = d;
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  private toggleTargetLock(): void {
+    if (this.lockedTarget) {
+      this.lockedTarget = null;
+      audio.playUiClick(false);
+      return;
+    }
+    const candidate = this.findBestTargetInCone(0.85) ?? this.findNearestLockableEnemy(480);
+    if (candidate) {
+      this.lockedTarget = candidate;
+      audio.playLockBeep(2);
+    } else {
+      audio.playUiClick(false);
+    }
+  }
+
+  private switchLockTarget(dir: number): void {
+    if (!this.lockedTarget || this.enemies.length <= 1) return;
+    const tmp = new THREE.Vector3();
+    const curProj = this.lockedTarget.pos.clone().project(this.camera);
+    const curX = curProj.z < 1 ? curProj.x : 0;
+
+    let best: EnemyEntity | null = null;
+    let bestScore = Infinity;
+
+    for (const e of this.enemies) {
+      if (e === this.lockedTarget || e.hp <= 0) continue;
+      const worldDist = e.pos.distanceTo(this.playerPos);
+      if (worldDist > 520) continue;
+      tmp.copy(e.pos).project(this.camera);
+      const sx = tmp.z < 1 ? tmp.x : tmp.x >= 0 ? -2 : 2;
+      const deltaX = sx - curX;
+      if ((dir > 0 && deltaX > 0.02) || (dir < 0 && deltaX < -0.02)) {
+        const score = Math.abs(deltaX) * 200 + worldDist * 0.25;
+        if (score < bestScore) {
+          bestScore = score;
+          best = e;
+        }
+      }
+    }
+
+    // Wrap around to next closest enemy if none in requested direction
+    if (!best) {
+      for (const e of this.enemies) {
+        if (e === this.lockedTarget || e.hp <= 0) continue;
+        const d = e.pos.distanceTo(this.playerPos);
+        if (d < 520 && d < bestScore) {
+          bestScore = d;
+          best = e;
+        }
+      }
+    }
+
+    if (best) {
+      this.lockedTarget = best;
+      audio.playLockBeep(3);
+    }
+  }
+
   private findBestTargetInCone(maxScreenRadius: number): EnemyEntity | null {
     let best: EnemyEntity | null = null;
     let bestScore = Infinity;
@@ -1255,7 +1465,9 @@ export class RoboRealmEngine {
       origin.y += 1.0;
     }
 
-    const aimTarget = this.findBestTargetInCone(0.24);
+    const aimTarget =
+      (this.lockedTarget && this.lockedTarget.hp > 0 ? this.lockedTarget : null) ??
+      this.findBestTargetInCone(0.24);
     const baseDir = forward.clone();
     if (aimTarget) {
       const dist = aimTarget.pos.distanceTo(origin);
@@ -1334,7 +1546,11 @@ export class RoboRealmEngine {
     }
 
     if (candidates.length === 0) return;
-    candidates.sort((a, b) => a.count - b.count || a.dist - b.dist);
+    candidates.sort((a, b) => {
+      const aLock = a.enemy === this.lockedTarget ? 0 : 1;
+      const bLock = b.enemy === this.lockedTarget ? 0 : 1;
+      return a.count - b.count || aLock - bLock || a.dist - b.dist;
+    });
     this.lockQueue.push(candidates[0].enemy);
     this.lockAccum = 0;
     audio.playLockBeep(this.lockQueue.length);
@@ -1392,60 +1608,93 @@ export class RoboRealmEngine {
   private performMeleeDash(forward: THREE.Vector3): void {
     const blade = getPartById(this.currentLoadout.melee);
     const st = blade.weaponStats!;
-    this.meleeCooldown = st.fireRate;
-    this.meleeSlashTimer = 0.3;
-    this.invulnTimer = 0.32;
+
+    // 3-Hit Anime Melee Combo Chain: Hit 1 (Cross) -> Hit 2 (Uppercut) -> Hit 3 (360° Spin Finisher!)
+    const step = this.meleeComboWindow > 0 ? (this.meleeComboStep + 1) % 3 : 0;
+    this.meleeComboStep = step;
+    this.meleeComboWindow = step === 2 ? 0 : 1.35;
+
+    const isFinisher = step === 2;
+    this.meleeSlashDuration = isFinisher ? 0.42 : 0.28;
+    this.meleeSlashTimer = this.meleeSlashDuration;
+    this.meleeCooldown = isFinisher ? st.fireRate : Math.min(0.28, st.fireRate * 0.42);
+    this.invulnTimer = isFinisher ? 0.45 : 0.3;
     this.playerGrounded = false;
     this.landingTimer = 0;
 
     const maxLungeDist = st.kind === 'lance' ? 115 : st.kind === 'bunker' ? 75 : 92;
     let lungeTarget: EnemyEntity | null = null;
-    let bestD = maxLungeDist;
-    for (const e of this.enemies) {
-      const d = e.pos.distanceTo(this.playerPos);
-      if (d < bestD) {
-        bestD = d;
-        lungeTarget = e;
+    if (
+      this.lockedTarget &&
+      this.lockedTarget.hp > 0 &&
+      this.lockedTarget.pos.distanceTo(this.playerPos) <= maxLungeDist * 1.25
+    ) {
+      lungeTarget = this.lockedTarget;
+    } else {
+      let bestD = maxLungeDist;
+      for (const e of this.enemies) {
+        const d = e.pos.distanceTo(this.playerPos);
+        if (d < bestD) {
+          bestD = d;
+          lungeTarget = e;
+        }
       }
     }
 
     const lungeDir = lungeTarget ? lungeTarget.pos.clone().sub(this.playerPos).normalize() : forward.clone();
-    this.quickBoostTimer = st.kind === 'lance' ? 0.28 : 0.22;
+    this.quickBoostTimer = isFinisher ? 0.3 : st.kind === 'lance' ? 0.28 : 0.2;
     this.quickBoostDir.copy(lungeDir);
-    this.playerVel.copy(lungeDir).multiplyScalar(st.kind === 'lance' ? 235 : 195);
-
-    if (st.kind === 'bunker') {
-      audio.playExplosion(true);
-    } else {
-      audio.playMeleeSlash();
+    const lungeSpeed = (st.kind === 'lance' ? 235 : 195) * (isFinisher ? 1.12 : 1.0);
+    this.playerVel.copy(lungeDir).multiplyScalar(lungeSpeed);
+    if (step === 1) {
+      // Rising uppercut adds crisp upward aerial lift
+      this.playerVel.y += 28;
     }
+
+    if (st.kind === 'bunker' || isFinisher) {
+      audio.playExplosion(true);
+    }
+    audio.playMeleeSlash();
 
     const slashPos = this.playerPos.clone().addScaledVector(lungeDir, 8);
     const col = st.color ?? '#3ef0d0';
-    this.spawnParticle('ring', slashPos, new THREE.Vector3(), 0.32, 3.2, st.kind === 'bunker' ? 19.0 : 15.0, col);
+    this.spawnParticle('ring', slashPos, new THREE.Vector3(), 0.32, 3.2, isFinisher ? 22.0 : st.kind === 'bunker' ? 19.0 : 15.0, col);
+    if (isFinisher) {
+      this.spawnParticle('ring', this.playerPos.clone(), new THREE.Vector3(), 0.42, 4.0, 26.0, '#ffd23f');
+    }
 
-    // Launch a visible 3D pixel crescent energy slash wave forward (for Saber/Twin/Greatsword/Lance)!
+    // Launch a glowing curved 3D Crescent Slash Arc matched to the combo step!
     if (st.kind !== 'bunker') {
-      const waveW = st.kind === 'greatsword' ? 10.5 : st.kind === 'lance' ? 2.4 : 6.8;
-      const waveH = st.kind === 'lance' ? 2.4 : 1.0;
-      const waveD = st.kind === 'lance' ? 11.0 : 2.2;
+      const arcRadius = st.kind === 'greatsword' ? 7.2 : isFinisher ? 8.2 : 5.4;
+      const arcTube = st.kind === 'greatsword' ? 0.72 : 0.52;
+      const arcAngle = isFinisher ? Math.PI * 1.45 : Math.PI * 0.9;
       const waveMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(waveW, waveH, waveD),
-        new THREE.MeshBasicMaterial({ color: col })
+        new THREE.TorusGeometry(arcRadius, arcTube, 6, 14, arcAngle),
+        new THREE.MeshBasicMaterial({ color: isFinisher ? '#ffd23f' : col })
       );
       waveMesh.position.copy(slashPos);
       waveMesh.lookAt(slashPos.clone().add(lungeDir));
+      // Tilt crescent arc to match Hit 1 (horizontal), Hit 2 (diagonal rising), Hit 3 (wide cyclone)
+      if (step === 0) {
+        waveMesh.rotateX(Math.PI * 0.5);
+        waveMesh.rotateZ(-arcAngle * 0.5);
+      } else if (step === 1) {
+        waveMesh.rotateX(Math.PI * 0.25);
+        waveMesh.rotateY(Math.PI * 0.35);
+      } else {
+        waveMesh.rotateX(Math.PI * 0.5);
+      }
       this.scene.add(waveMesh);
       this.projectiles.push({
         mesh: waveMesh,
         pos: slashPos.clone(),
-        vel: lungeDir.clone().multiplyScalar(175),
+        vel: lungeDir.clone().multiplyScalar(isFinisher ? 205 : 180),
         fromPlayer: true,
         isMissile: false,
-        damage: st.damage * 0.55 * this.playerStats.meleeDamageMult,
-        life: 0.42,
+        damage: st.damage * (isFinisher ? 0.85 : 0.55) * this.playerStats.meleeDamageMult,
+        life: isFinisher ? 0.52 : 0.42,
         smokeTimer: 0,
-        speed: 175,
+        speed: isFinisher ? 205 : 180,
         turnRate: 0,
       });
     } else {
@@ -1453,49 +1702,82 @@ export class RoboRealmEngine {
       this.spawnParticle('explosion', slashPos, new THREE.Vector3(), 0.4, 3.5, 16.0, '#ffd23f');
     }
 
-    const cleaveRange = (st.range ?? 54) * 0.72;
+    const cleaveRange = (st.range ?? 54) * (isFinisher ? 0.96 : 0.72);
+    const dmgMult = isFinisher ? 1.45 : step === 1 ? 1.15 : 1.0;
+    let landedHit = false;
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
       if (e.pos.distanceTo(this.playerPos) <= cleaveRange + e.radius) {
-        this.damageEnemy(e, st.damage * this.playerStats.meleeDamageMult, true);
+        this.damageEnemy(e, st.damage * dmgMult * this.playerStats.meleeDamageMult, true);
+        landedHit = true;
       }
+    }
+
+    if (landedHit) {
+      // Crisp Genshin/DMC Hitstop + Impact Camera Shake!
+      this.hitstopTimer = isFinisher ? 0.065 : 0.042;
+      this.cameraShakeTimer = isFinisher ? 0.28 : 0.16;
+      this.cameraShakeAmp = isFinisher ? 0.85 : 0.45;
     }
   }
 
   /**
-   * 4th Special Weapon [R]: CORE OVERDRIVE BEAM & RADIAL NOVA
-   * Fires a massive energy cannon wave forward + clears nearby enemy projectiles!
+   * 4th Special Weapon [R]: CORE OVERDRIVE BURST CUT-IN & MEGA-VOLLEY
+   * Triggers a Genshin-style front-orbit cinematic cut-in, then unleashes a 3-beam Overdrive Mega-Volley!
    */
   private performOverdriveBurst(forward: THREE.Vector3): void {
     this.overdriveCooldown = 6.5;
     this.playerEn = Math.max(0, this.playerEn - 30);
-    this.invulnTimer = 0.45;
+    this.invulnTimer = 1.3;
+    this.overdriveCutinTimer = this.overdriveCutinDuration;
+    this.overdriveBeamFired = false;
+
+    const aimTarget =
+      (this.lockedTarget && this.lockedTarget.hp > 0 ? this.lockedTarget : null) ??
+      this.findBestTargetInCone(0.32);
+    this.overdrivePendingDir.copy(
+      aimTarget ? aimTarget.pos.clone().sub(this.playerPos).normalize() : forward
+    );
+
+    const energyCol = this.currentLoadout.colors.energy;
+    audio.playLockBeep(4);
+    this.spawnParticle('ring', this.playerPos.clone(), new THREE.Vector3(), 0.45, 2.5, 22.0, energyCol);
+    this.spawnParticle('ring', this.playerPos.clone(), new THREE.Vector3(), 0.55, 1.5, 14.0, '#ffd23f');
+  }
+
+  private releaseOverdriveVolley(): void {
     this.recoilBloom = 1.0;
+    this.cameraShakeTimer = 0.32;
+    this.cameraShakeAmp = 0.95;
 
     const energyCol = this.currentLoadout.colors.energy;
     audio.playOverdriveBeam();
-    this.spawnParticle('ring', this.playerPos.clone(), new THREE.Vector3(), 0.5, 4.0, 28.0, energyCol);
+    this.spawnParticle('ring', this.playerPos.clone(), new THREE.Vector3(), 0.55, 4.5, 32.0, energyCol);
 
     // Clear nearby incoming enemy bullets with radial shockwave
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
-      if (!p.fromPlayer && p.pos.distanceTo(this.playerPos) < 62) {
+      if (!p.fromPlayer && p.pos.distanceTo(this.playerPos) < 68) {
         this.spawnParticle('spark', p.pos.clone(), new THREE.Vector3(), 0.2, 1.5, 4.0, energyCol);
         this.scene.remove(p.mesh);
         this.projectiles.splice(i, 1);
       }
     }
 
-    // Launch a 3-beam Overdrive Mega-Volley forward!
-    const aimTarget = this.findBestTargetInCone(0.32);
-    const baseDir = aimTarget ? aimTarget.pos.clone().sub(this.playerPos).normalize() : forward.clone();
+    // Re-check locked target right at release moment for razor-sharp tracking
+    const aimTarget =
+      (this.lockedTarget && this.lockedTarget.hp > 0 ? this.lockedTarget : null) ??
+      this.findBestTargetInCone(0.36);
+    const baseDir = aimTarget
+      ? aimTarget.pos.clone().sub(this.playerPos).normalize()
+      : this.overdrivePendingDir.clone();
     const right = new THREE.Vector3(Math.cos(this.playerYaw), 0, -Math.sin(this.playerYaw));
 
     for (const offset of [-1, 0, 1]) {
       const origin = this.playerPos.clone().addScaledVector(right, offset * 2.6).addScaledVector(baseDir, 4.5);
       const dir = baseDir.clone().addScaledVector(right, offset * 0.045).normalize();
       const beamMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(2.1, 2.1, 22),
+        new THREE.BoxGeometry(2.3, 2.3, 24),
         new THREE.MeshBasicMaterial({ color: energyCol })
       );
       beamMesh.position.copy(origin);
@@ -1505,13 +1787,13 @@ export class RoboRealmEngine {
       this.projectiles.push({
         mesh: beamMesh,
         pos: origin,
-        vel: dir.multiplyScalar(340),
+        vel: dir.multiplyScalar(360),
         fromPlayer: true,
         isMissile: false,
-        damage: 145 * this.playerStats.primaryDamageMult,
+        damage: 160 * this.playerStats.primaryDamageMult,
         life: 1.4,
         smokeTimer: 0,
-        speed: 340,
+        speed: 360,
         turnRate: 0,
       });
     }
@@ -1906,6 +2188,13 @@ export class RoboRealmEngine {
       this.scene.remove(e.mesh);
       const idx = this.enemies.indexOf(e);
       if (idx >= 0) this.enemies.splice(idx, 1);
+
+      // Dramatic Finisher Slow-mo on Boss/Rival kills or final wave enemy takedown!
+      if (isBig || (heavy && this.enemies.length === 0)) {
+        this.slowMoTimer = isBig ? 0.55 : 0.36;
+        this.cameraShakeTimer = 0.26;
+        this.cameraShakeAmp = isBig ? 0.9 : 0.55;
+      }
     } else {
       audio.playHit(heavy);
     }
@@ -2083,6 +2372,7 @@ export class RoboRealmEngine {
         distance: dist,
         hpRatio: Math.max(0, e.hp / e.maxHp),
         lockCount: locks,
+        isHardLocked: e === this.lockedTarget,
         isBoss,
         worldDx: e.pos.x - this.playerPos.x,
         worldDz: e.pos.z - this.playerPos.z,
@@ -2200,6 +2490,7 @@ export class RoboRealmEngine {
       activeLockCount: this.lockQueue.length,
       maxLocks: this.playerStats.maxLocks,
       missileCharging: this.lockQueue.length > 0 || this.lockAccum > 0,
+      hardLockedLabel: this.lockedTarget?.name,
       objectiveText: '',
       zoneName: isOW ? this.currentZoneName : undefined,
       radarRange: isOW ? 580 : 280,

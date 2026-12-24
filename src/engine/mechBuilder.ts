@@ -49,7 +49,10 @@ export interface MechAnimParams {
   velY?: number;
   landingRatio?: number; // 0..1 touchdown knee-bend crouch shock absorber
   recoil: number; // 0..1
-  meleeTimer: number; // >0 when slashing (0..0.3)
+  meleeTimer: number; // >0 when slashing
+  meleeDuration?: number; // total duration of current slash
+  meleeComboStep?: number; // 0 = horizontal, 1 = rising uppercut, 2 = 360 spin finisher
+  overdriveCutinRatio?: number; // 0..1 during Genshin-style Overdrive burst cut-in
 }
 
 function makeMat(tex: THREE.Texture, emissiveHex?: string, emissiveIntensity = 0): THREE.MeshLambertMaterial {
@@ -74,6 +77,16 @@ function box(w: number, h: number, d: number, mat: THREE.Material, x = 0, y = 0,
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * Math.min(1, t);
+}
+
+function easeOutCubic(x: number): number {
+  const t = Math.max(0, Math.min(1, x));
+  return 1 - Math.pow(1 - t, 3);
+}
+
+function easeInOutQuad(x: number): number {
+  const t = Math.max(0, Math.min(1, x));
+  return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
 }
 
 export interface MechStyleSpec {
@@ -559,6 +572,84 @@ export function animateMechRig(rig: MechRig, p: MechAnimParams, dt: number): voi
     return;
   }
 
+  // 2.5 CINEMATIC OVERDRIVE BURST CUT-IN POSE (Genshin-style charge & release!)
+  const cutRatio = p.overdriveCutinRatio ?? 0;
+  if (cutRatio > 0) {
+    const releasePhase = cutRatio >= 0.68;
+    const phaseProg = releasePhase ? easeOutCubic((cutRatio - 0.68) / 0.32) : easeInOutQuad(cutRatio / 0.68);
+    const pulse = Math.sin(t * 36) * 0.04;
+
+    rig.body.position.y = lerp(rig.body.position.y, releasePhase ? -0.15 : 0.45 + pulse, s * 1.4);
+    rig.body.rotation.x = lerp(rig.body.rotation.x, releasePhase ? -0.26 : 0.14, s * 1.6);
+    rig.body.rotation.y = lerp(rig.body.rotation.y, 0, s * 1.6);
+    rig.body.rotation.z = lerp(rig.body.rotation.z, 0, s * 1.6);
+
+    rig.torso.rotation.x = lerp(rig.torso.rotation.x, releasePhase ? -0.24 : 0.24, s * 1.8);
+    rig.torso.rotation.y = lerp(rig.torso.rotation.y, 0, s * 1.8);
+    rig.head.rotation.x = lerp(rig.head.rotation.x, releasePhase ? 0.1 : -0.16, s * 1.6);
+    rig.head.rotation.y = lerp(rig.head.rotation.y, 0, s * 1.6);
+
+    // Heroic aerial legs (tucked left knee, extended right leg)
+    rig.leftLeg.hip.rotation.set(lerp(rig.leftLeg.hip.rotation.x, 0.72, s * 1.4), 0, lerp(rig.leftLeg.hip.rotation.z, -0.18, s));
+    rig.leftLeg.knee.rotation.x = lerp(rig.leftLeg.knee.rotation.x, -1.18, s * 1.4);
+    rig.leftLeg.ankle.rotation.x = lerp(rig.leftLeg.ankle.rotation.x, -0.45, s);
+
+    rig.rightLeg.hip.rotation.set(lerp(rig.rightLeg.hip.rotation.x, -0.28, s * 1.4), 0, lerp(rig.rightLeg.hip.rotation.z, 0.2, s));
+    rig.rightLeg.knee.rotation.x = lerp(rig.rightLeg.knee.rotation.x, -0.32, s * 1.4);
+    rig.rightLeg.ankle.rotation.x = lerp(rig.rightLeg.ankle.rotation.x, -0.5, s);
+
+    if (!releasePhase) {
+      // Charge-up: spread both arms & wings wide gathering core energy!
+      rig.rightArm.shoulder.rotation.set(
+        lerp(rig.rightArm.shoulder.rotation.x, 0.35 + phaseProg * 0.45, s * 1.6),
+        lerp(rig.rightArm.shoulder.rotation.y, -0.45 * phaseProg, s * 1.6),
+        lerp(rig.rightArm.shoulder.rotation.z, 0.55 + phaseProg * 0.55, s * 1.6)
+      );
+      rig.rightArm.elbow.rotation.x = lerp(rig.rightArm.elbow.rotation.x, 0.95, s * 1.6);
+
+      rig.leftArm.shoulder.rotation.set(
+        lerp(rig.leftArm.shoulder.rotation.x, 0.35 + phaseProg * 0.45, s * 1.6),
+        lerp(rig.leftArm.shoulder.rotation.y, 0.45 * phaseProg, s * 1.6),
+        lerp(rig.leftArm.shoulder.rotation.z, -0.55 - phaseProg * 0.55, s * 1.6)
+      );
+      rig.leftArm.elbow.rotation.x = lerp(rig.leftArm.elbow.rotation.x, 0.95, s * 1.6);
+
+      rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, -0.68 - phaseProg * 0.15, s * 1.5);
+      rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, 0.68 + phaseProg * 0.15, s * 1.5);
+    } else {
+      // Release: snap both arms forward blasting Overdrive beams!
+      rig.rightArm.shoulder.rotation.set(
+        lerp(rig.rightArm.shoulder.rotation.x, 1.48, s * 2.4),
+        lerp(rig.rightArm.shoulder.rotation.y, 0.12, s * 2.4),
+        lerp(rig.rightArm.shoulder.rotation.z, 0.14, s * 2.4)
+      );
+      rig.rightArm.elbow.rotation.x = lerp(rig.rightArm.elbow.rotation.x, 0.18, s * 2.4);
+
+      rig.leftArm.shoulder.rotation.set(
+        lerp(rig.leftArm.shoulder.rotation.x, 1.48, s * 2.4),
+        lerp(rig.leftArm.shoulder.rotation.y, -0.12, s * 2.4),
+        lerp(rig.leftArm.shoulder.rotation.z, -0.14, s * 2.4)
+      );
+      rig.leftArm.elbow.rotation.x = lerp(rig.leftArm.elbow.rotation.x, 0.18, s * 2.4);
+
+      rig.leftWingPivot.rotation.y = lerp(rig.leftWingPivot.rotation.y, -0.85, s * 2.2);
+      rig.rightWingPivot.rotation.y = lerp(rig.rightWingPivot.rotation.y, 0.85, s * 2.2);
+    }
+
+    rig.meleeBlade.visible = true;
+    for (const flame of rig.thrusterFlames) {
+      flame.visible = true;
+      const roaring = (releasePhase ? 3.2 : 2.3) + Math.sin(t * 40) * 0.35;
+      flame.scale.set(1.35, roaring, 1.35);
+    }
+    return;
+  }
+
+  // Ensure body.rotation.y smoothly returns to 0 after a 360-degree spin combo
+  if (p.meleeTimer <= 0) {
+    rig.body.rotation.y = lerp(rig.body.rotation.y, 0, s * 1.5);
+  }
+
   // 3. ACTIVE COMBAT: WALK CYCLE vs FALLING vs AERIAL HOVER vs HIGH-SPEED BOOST
   const horizInput = Math.hypot(p.moveLocalX, p.moveLocalZ);
   const landCrouch = Math.max(0, Math.min(1, p.landingRatio ?? 0));
@@ -705,15 +796,77 @@ export function animateMechRig(rig: MechRig, p: MechAnimParams, dt: number): voi
   rig.rightArm.shoulder.rotation.z = lerp(rig.rightArm.shoulder.rotation.z, fallArmZ, s);
   rig.rightArm.elbow.rotation.x = lerp(rig.rightArm.elbow.rotation.x, 0.62 + p.recoil * 0.48, s * 1.6);
 
-  // Left Arm: Full sweeping Melee Slash OR wind-stabilizing raise when falling!
+  // Left Arm & Full-Body Keyframe 3-Hit Melee Combo OR wind-stabilizing raise when falling!
   rig.meleeBlade.visible = p.meleeTimer > 0;
   if (p.meleeTimer > 0) {
-    const slashProg = 1 - p.meleeTimer / 0.28;
-    rig.torso.rotation.y = -0.65 + slashProg * 1.35;
-    rig.leftArm.shoulder.rotation.x = 1.65 - slashProg * 2.1;
-    rig.leftArm.shoulder.rotation.y = -0.95 + slashProg * 2.2;
-    rig.leftArm.shoulder.rotation.z = -0.55 + slashProg * 0.35;
-    rig.leftArm.elbow.rotation.x = 0.25 + Math.sin(slashProg * Math.PI) * 0.45;
+    const dur = Math.max(0.18, p.meleeDuration ?? 0.3);
+    const rawProg = Math.max(0, Math.min(1, 1 - p.meleeTimer / dur));
+    const step = p.meleeComboStep ?? 0;
+
+    // Snappy anime timing curve: quick anticipation (0..0.18), explosive swing (0.18..0.68), follow-through hold (0.68..1)
+    const swing =
+      rawProg < 0.18
+        ? -0.15 * easeInOutQuad(rawProg / 0.18)
+        : rawProg < 0.68
+          ? -0.15 + 1.15 * easeOutCubic((rawProg - 0.18) / 0.5)
+          : 1.0;
+
+    if (step === 0) {
+      // HIT 1: High-speed Horizontal Cross-Slash (left-to-right torso whip + right arm counterbalance)
+      rig.body.rotation.x = -0.24;
+      rig.body.rotation.y = 0;
+      rig.torso.rotation.x = -0.14;
+      rig.torso.rotation.y = -0.92 + swing * 1.95;
+      rig.leftArm.shoulder.rotation.x = 1.35 - swing * 0.35;
+      rig.leftArm.shoulder.rotation.y = -1.25 + swing * 2.65;
+      rig.leftArm.shoulder.rotation.z = -0.78 + swing * 0.48;
+      rig.leftArm.elbow.rotation.x = 0.18 + Math.sin(Math.max(0, swing) * Math.PI) * 0.38;
+
+      rig.rightArm.shoulder.rotation.x = -0.35 - swing * 0.3;
+      rig.rightArm.shoulder.rotation.z = 0.42;
+      rig.leftWingPivot.rotation.y = -0.45;
+      rig.rightWingPivot.rotation.y = 0.45;
+    } else if (step === 1) {
+      // HIT 2: Explosive Rising Diagonal Uppercut Slash (low crouch -> skyward cleave!)
+      rig.body.rotation.x = -0.32 + swing * 0.52;
+      rig.body.rotation.y = 0;
+      rig.torso.rotation.x = -0.28 + swing * 0.56;
+      rig.torso.rotation.y = 0.75 - swing * 1.55;
+      rig.leftArm.shoulder.rotation.x = -0.55 + swing * 2.65;
+      rig.leftArm.shoulder.rotation.y = 0.65 - swing * 1.45;
+      rig.leftArm.shoulder.rotation.z = -0.35 - swing * 0.45;
+      rig.leftArm.elbow.rotation.x = 0.55 - swing * 0.35;
+
+      rig.rightArm.shoulder.rotation.x = 0.25 - swing * 0.6;
+      rig.rightArm.shoulder.rotation.z = 0.55;
+      rig.leftLeg.hip.rotation.x = 0.65 - swing * 0.7;
+      rig.leftLeg.knee.rotation.x = -1.05 + swing * 0.7;
+      rig.leftWingPivot.rotation.y = -0.58;
+      rig.rightWingPivot.rotation.y = 0.58;
+    } else {
+      // HIT 3: 360° Aerial Whirlwind Spin Finisher!
+      const spinAngle = easeOutCubic(rawProg) * Math.PI * 2;
+      rig.body.rotation.y = spinAngle;
+      rig.body.rotation.x = -0.36;
+      rig.body.rotation.z = Math.sin(rawProg * Math.PI) * 0.28;
+      rig.torso.rotation.x = -0.2;
+      rig.torso.rotation.y = 0.45;
+
+      // Blade held wide horizontally like a beam cyclone!
+      rig.leftArm.shoulder.rotation.x = 1.45;
+      rig.leftArm.shoulder.rotation.y = -0.35;
+      rig.leftArm.shoulder.rotation.z = -1.15;
+      rig.leftArm.elbow.rotation.x = 0.15;
+
+      rig.rightArm.shoulder.rotation.x = 0.45;
+      rig.rightArm.shoulder.rotation.z = 0.95;
+      rig.leftLeg.hip.rotation.x = 0.85;
+      rig.leftLeg.knee.rotation.x = -1.25;
+      rig.rightLeg.hip.rotation.x = -0.35;
+      rig.rightLeg.knee.rotation.x = -0.55;
+      rig.leftWingPivot.rotation.y = -0.78;
+      rig.rightWingPivot.rotation.y = 0.78;
+    }
   } else if (isFalling) {
     // Raise left arm outward to balance in the falling wind!
     rig.leftArm.shoulder.rotation.x = lerp(rig.leftArm.shoulder.rotation.x, 0.65, s);
