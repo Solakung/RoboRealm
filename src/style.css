@@ -666,92 +666,199 @@ html, body, #app {
   border: 2px solid var(--border-dim);
 }
 
-/* ================= MOBILE PIXEL TOUCH CONTROLS ================= */
+/* ================= MOBILE PIXEL TOUCH CONTROLS (GENSHIN-STYLE COMPACT) ================= */
+.touch-left-zone,
+.touch-look-zone,
+.touch-stick-zone,
+.touch-px-btn {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.touch-left-zone {
+  position: absolute;
+  top: 52px;
+  left: 0;
+  width: 44%;
+  bottom: 0;
+  pointer-events: auto;
+}
+
 .touch-look-zone {
   position: absolute;
-  top: 46px;
+  top: 52px;
   right: 0;
-  width: 58%;
+  width: 56%;
   bottom: 0;
   pointer-events: auto;
 }
 
 .touch-stick-zone {
   position: absolute;
-  left: 14px;
-  bottom: 22px;
-  width: 124px;
-  height: 124px;
-  background: rgba(12, 20, 30, 0.52);
-  border: 2px solid rgba(62, 240, 208, 0.6);
+  left: 16px;
+  bottom: 20px;
+  width: 104px;
+  height: 104px;
+  border-radius: 50%;
+  background: rgba(12, 20, 30, 0.28);
+  border: 1.5px solid rgba(62, 240, 208, 0.45);
   pointer-events: auto;
   display: flex;
   align-items: center;
   justify-content: center;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.touch-stick-zone.active {
+  background: rgba(12, 20, 30, 0.5);
+  border-color: var(--cyan);
 }
 
 .touch-stick-knob {
-  width: 44px;
-  height: 44px;
-  background: rgba(62, 240, 208, 0.45);
-  border: 2px solid var(--cyan);
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: rgba(62, 240, 208, 0.38);
+  border: 1.5px solid var(--cyan);
   pointer-events: none;
 }
 
-.touch-alt-col {
+.touch-top-utils {
   position: absolute;
-  left: 148px;
-  bottom: 24px;
+  top: 48px;
+  right: 10px;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   pointer-events: auto;
 }
 
 .touch-btn-pad {
   position: absolute;
-  right: 12px;
-  bottom: 18px;
-  display: grid;
-  grid-template-columns: repeat(2, 68px);
-  gap: 8px;
+  right: 10px;
+  bottom: 14px;
+  width: 158px;
+  height: 158px;
+  pointer-events: none;
+}
+
+.touch-btn-pad .touch-px-btn {
+  position: absolute;
   pointer-events: auto;
+  border-radius: 50%;
+  backdrop-filter: blur(2px);
 }
 
 .touch-px-btn {
-  height: 52px;
   font-family: var(--font-pixel);
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 700;
-  color: #ffffff;
-  background: rgba(16, 26, 38, 0.72);
-  border: 2px solid var(--border-bright);
+  color: rgba(255, 255, 255, 0.94);
+  background: rgba(16, 26, 38, 0.36);
+  border: 1.5px solid rgba(160, 195, 225, 0.55);
   display: flex;
   align-items: center;
   justify-content: center;
   text-align: center;
 }
 
-.touch-px-btn.fire {
-  border-color: var(--amber);
-  background: rgba(181, 96, 16, 0.65);
-  height: 60px;
+.touch-px-btn.util-btn {
+  height: 28px;
+  min-width: 44px;
+  padding: 0 7px;
+  border-radius: 14px;
+  font-size: 9px;
+  background: rgba(12, 20, 30, 0.45);
 }
 
-.touch-px-btn.missile {
-  border-color: var(--crimson);
-  background: rgba(150, 28, 42, 0.68);
-  height: 60px;
+/* Compact Circular Genshin-style Thumb Arc (fits cleanly on 360px portrait & landscape phones!) */
+.touch-px-btn.fire {
+  right: 2px;
+  bottom: 4px;
+  width: 62px;
+  height: 62px;
+  font-size: 11px;
+  border-color: rgba(255, 175, 64, 0.85);
+  background: rgba(181, 96, 16, 0.42);
 }
 
 .touch-px-btn.blade {
-  border-color: var(--cyan);
-  background: rgba(18, 95, 86, 0.65);
+  right: 72px;
+  bottom: 4px;
+  width: 46px;
+  height: 46px;
+  border-color: rgba(62, 240, 208, 0.8);
+  background: rgba(18, 95, 86, 0.38);
+}
+
+.touch-px-btn.boost {
+  right: 68px;
+  bottom: 58px;
+  width: 46px;
+  height: 46px;
+  border-color: rgba(124, 214, 255, 0.78);
+  background: rgba(16, 66, 86, 0.38);
+}
+
+.touch-px-btn.missile {
+  right: 8px;
+  bottom: 74px;
+  width: 46px;
+  height: 46px;
+  border-color: rgba(255, 71, 87, 0.85);
+  background: rgba(150, 28, 42, 0.42);
+}
+
+.touch-px-btn.lock {
+  right: 118px;
+  bottom: 30px;
+  width: 40px;
+  height: 40px;
+  font-size: 9px;
+  border-color: rgba(255, 210, 63, 0.88);
+  background: rgba(156, 118, 12, 0.4);
+}
+
+.touch-px-btn.over {
+  right: 54px;
+  bottom: 110px;
+  width: 40px;
+  height: 40px;
+  font-size: 9px;
+  border-color: rgba(255, 76, 240, 0.85);
+  background: rgba(105, 24, 112, 0.42);
+}
+
+.touch-px-btn.active {
+  border-color: #ffd23f;
+  background: rgba(255, 210, 63, 0.82);
+  color: #0b1017;
 }
 
 .touch-px-btn.pressed {
-  background: var(--amber);
+  background: rgba(255, 175, 64, 0.85);
   color: #0b1017;
+  transform: scale(0.93);
+}
+
+@media (max-width: 420px), (max-height: 430px) {
+  .touch-stick-zone {
+    width: 92px;
+    height: 92px;
+    left: 12px;
+    bottom: 14px;
+  }
+  .touch-stick-knob {
+    width: 34px;
+    height: 34px;
+  }
+  .touch-btn-pad {
+    transform: scale(0.88);
+    transform-origin: bottom right;
+    right: 8px;
+    bottom: 10px;
+  }
 }
 
 /* ================= RESPONSIVE MOBILE LAYOUT ================= */

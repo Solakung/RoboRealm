@@ -5,6 +5,7 @@ export interface InputState {
   lookDeltaX: number;
   lookDeltaY: number;
   firePrimary: boolean;
+  autoFireEnabled: boolean;
   missileHold: boolean;
   missileReleased: boolean;
   boostHold: boolean;
@@ -12,19 +13,23 @@ export interface InputState {
   meleePressed: boolean;
   overdrivePressed: boolean;
   cameraTogglePressed: boolean;
+  lockTogglePressed: boolean;
+  lockSwitchDir: number; // -1 left, 0 none, 1 right
   pausePressed: boolean;
   dockPressed: boolean;
 }
 
 /**
  * Unified Desktop (Keyboard + Mouse + Gamepad) & Mobile Touch input manager.
- * Supports Pointer Lock on click AND fallback drag-aiming so it works smoothly everywhere.
+ * Supports Pointer Lock on click, fallback drag-aiming, Hard-Lock targeting,
+ * and ergonomic mobile touch controls (floating stick + drag-aim buttons + auto-fire).
  */
 export class InputManager {
   private keys = new Set<string>();
   private mouseFire = false;
   private mouseMissile = false;
   private prevMissile = false;
+  private prevPadLock = false;
   private touchMissile = false;
   private touchFire = false;
   private touchBoost = false;
@@ -32,6 +37,7 @@ export class InputManager {
   private touchDown = false;
   private touchMoveX = 0;
   private touchMoveZ = 0;
+  private autoFire = false;
 
   private pendingLookX = 0;
   private pendingLookY = 0;
@@ -39,6 +45,8 @@ export class InputManager {
   private pendingMelee = false;
   private pendingOverdrive = false;
   private pendingCamToggle = false;
+  private pendingLockToggle = false;
+  private pendingLockSwitch = 0;
   private pendingPause = false;
   private pendingDock = false;
 
@@ -71,6 +79,8 @@ export class InputManager {
       this.touchMoveZ = 0;
       this.pendingLookX = 0;
       this.pendingLookY = 0;
+      this.pendingLockToggle = false;
+      this.pendingLockSwitch = 0;
       if (document.pointerLockElement === this.targetCanvas) {
         document.exitPointerLock?.();
       }
@@ -94,13 +104,29 @@ export class InputManager {
 
   // Mobile Touch hooks called by TouchControls UI
   public setTouchStick(x: number, z: number): void {
-    this.touchMoveX = Math.max(-1, Math.min(1, x));
-    this.touchMoveZ = Math.max(-1, Math.min(1, z));
+    const mag = Math.hypot(x, z);
+    const deadzone = 0.12;
+    if (mag < deadzone) {
+      this.touchMoveX = 0;
+      this.touchMoveZ = 0;
+      return;
+    }
+    const scaled = Math.min(1, (mag - deadzone) / (1 - deadzone));
+    this.touchMoveX = Math.max(-1, Math.min(1, (x / mag) * scaled));
+    this.touchMoveZ = Math.max(-1, Math.min(1, (z / mag) * scaled));
   }
 
   public addTouchLook(dx: number, dy: number): void {
     this.pendingLookX += dx * 1.45;
     this.pendingLookY += dy * 1.45;
+  }
+
+  public setAutoFire(enabled: boolean): void {
+    this.autoFire = enabled;
+  }
+
+  public isAutoFire(): boolean {
+    return this.autoFire;
   }
 
   public setTouchButton(btn: 'fire' | 'missile' | 'boost' | 'up' | 'down', down: boolean): void {
@@ -111,11 +137,25 @@ export class InputManager {
     else if (btn === 'down') this.touchDown = down;
   }
 
-  public triggerAction(action: 'quickBoost' | 'melee' | 'overdrive' | 'camera' | 'pause' | 'dock'): void {
+  public triggerAction(
+    action:
+      | 'quickBoost'
+      | 'melee'
+      | 'overdrive'
+      | 'camera'
+      | 'lockToggle'
+      | 'lockSwitchLeft'
+      | 'lockSwitchRight'
+      | 'pause'
+      | 'dock'
+  ): void {
     if (action === 'quickBoost') this.pendingQuickBoost = true;
     else if (action === 'melee') this.pendingMelee = true;
     else if (action === 'overdrive') this.pendingOverdrive = true;
     else if (action === 'camera') this.pendingCamToggle = true;
+    else if (action === 'lockToggle') this.pendingLockToggle = true;
+    else if (action === 'lockSwitchLeft') this.pendingLockSwitch = -1;
+    else if (action === 'lockSwitchRight') this.pendingLockSwitch = 1;
     else if (action === 'pause') this.pendingPause = true;
     else if (action === 'dock') this.pendingDock = true;
   }
@@ -132,10 +172,11 @@ export class InputManager {
         if (e.code === 'KeyQ' || e.code === 'KeyF') this.pendingMelee = true;
         if (e.code === 'KeyR') this.pendingOverdrive = true;
         if (e.code === 'KeyV') this.pendingCamToggle = true;
+        if (e.code === 'KeyT' || e.code === 'Tab') this.pendingLockToggle = true;
         if (e.code === 'KeyH') this.pendingDock = true;
       }
       this.keys.add(e.code);
-      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+      if (['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
         e.preventDefault();
       }
     });
@@ -151,6 +192,9 @@ export class InputManager {
         this.draggingMouse = true;
         this.lastMouseX = e.clientX;
         this.lastMouseY = e.clientY;
+      } else if (e.button === 1) {
+        e.preventDefault();
+        this.pendingLockToggle = true;
       } else if (e.button === 2) {
         this.mouseMissile = true;
       }
@@ -224,6 +268,11 @@ export class InputManager {
       if (gp.buttons[6]?.pressed) padBoost = true;    // LT
       if (gp.buttons[0]?.pressed) moveY += 1;         // A
       if (gp.buttons[1]?.pressed) moveY -= 1;         // B
+      const padLockNow = Boolean(gp.buttons[11]?.pressed); // R3
+      if (padLockNow && !this.prevPadLock) {
+        this.pendingLockToggle = true;
+      }
+      this.prevPadLock = padLockNow;
     }
 
     const missileNow = this.mouseMissile || this.touchMissile || this.keys.has('KeyE') || padMissile;
@@ -243,6 +292,7 @@ export class InputManager {
       lookDeltaX,
       lookDeltaY,
       firePrimary: this.mouseFire || this.touchFire || this.keys.has('KeyJ') || padFire,
+      autoFireEnabled: this.autoFire,
       missileHold: missileNow,
       missileReleased,
       boostHold: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchBoost || padBoost,
@@ -250,6 +300,8 @@ export class InputManager {
       meleePressed: this.pendingMelee,
       overdrivePressed: this.pendingOverdrive,
       cameraTogglePressed: this.pendingCamToggle,
+      lockTogglePressed: this.pendingLockToggle,
+      lockSwitchDir: this.pendingLockSwitch,
       pausePressed: this.pendingPause,
       dockPressed: this.pendingDock,
     };
@@ -258,6 +310,8 @@ export class InputManager {
     this.pendingMelee = false;
     this.pendingOverdrive = false;
     this.pendingCamToggle = false;
+    this.pendingLockToggle = false;
+    this.pendingLockSwitch = 0;
     this.pendingPause = false;
     this.pendingDock = false;
 

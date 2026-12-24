@@ -9,6 +9,7 @@ export interface HudTargetInfo {
   distance: number;
   hpRatio: number;
   lockCount: number;
+  isHardLocked?: boolean;
   isBoss: boolean;
   isFriendly?: boolean;
   isBeacon?: boolean;
@@ -64,6 +65,7 @@ export interface HudSnapshot {
   activeLockCount: number;
   maxLocks: number;
   missileCharging: boolean;
+  hardLockedLabel?: string;
   objectiveText: string;
   zoneName?: string;
   radarRange?: number;
@@ -231,15 +233,27 @@ export class PixelHudRenderer {
       if (tgt.inFront && tgt.screenX >= 0.03 && tgt.screenX <= 0.97 && tgt.screenY >= 0.04 && tgt.screenY <= 0.96) {
         const tx = Math.round(tgt.screenX * w);
         const ty = Math.round(tgt.screenY * h);
-        const boxHalf = tgt.isBoss ? 11 : tgt.isBase ? 9 : tgt.isBeacon || tgt.isCrate ? 8 : 7;
+        const boxHalf = tgt.isHardLocked
+          ? tgt.isBoss
+            ? 13
+            : 10
+          : tgt.isBoss
+            ? 11
+            : tgt.isBase
+              ? 9
+              : tgt.isBeacon || tgt.isCrate
+                ? 8
+                : 7;
         const col =
           tgt.isFriendly || tgt.isBase
             ? '#3ef0d0'
             : tgt.isCrate || tgt.isBeacon
               ? '#ffd23f'
-              : tgt.lockCount > 0
+              : tgt.isHardLocked
                 ? '#ff3b4e'
-                : '#ff9d2e';
+                : tgt.lockCount > 0
+                  ? '#ff3b4e'
+                  : '#ff9d2e';
 
         // Corner brackets (pixel crisp)
         ctx.fillStyle = col;
@@ -252,7 +266,22 @@ export class PixelHudRenderer {
         ctx.fillRect(tx + boxHalf - 3, ty + boxHalf, 4, 1);
         ctx.fillRect(tx + boxHalf, ty + boxHalf - 3, 1, 4);
 
-        if (tgt.isBase || tgt.isCrate || tgt.isBeacon) {
+        // Hard-Lock secondary outer reticle + gold center ticks
+        if (tgt.isHardLocked) {
+          const outer = boxHalf + 2;
+          ctx.fillStyle = '#ffd23f';
+          ctx.fillRect(tx - outer, ty - outer, 3, 1);
+          ctx.fillRect(tx - outer, ty - outer, 1, 3);
+          ctx.fillRect(tx + outer - 2, ty - outer, 3, 1);
+          ctx.fillRect(tx + outer, ty - outer, 1, 3);
+          ctx.fillRect(tx - outer, ty + outer, 3, 1);
+          ctx.fillRect(tx - outer, ty + outer - 2, 1, 3);
+          ctx.fillRect(tx + outer - 2, ty + outer, 3, 1);
+          ctx.fillRect(tx + outer, ty + outer - 2, 1, 3);
+          ctx.fillRect(tx - boxHalf - 2, ty, 2, 1);
+          ctx.fillRect(tx + boxHalf + 1, ty, 2, 1);
+          this.drawText('LOCK', tx, ty - outer - 6, '#ffd23f', 'center');
+        } else if (tgt.isBase || tgt.isCrate || tgt.isBeacon) {
           this.drawText(tgt.label, tx, ty - boxHalf - 6, col, 'center');
         }
 
@@ -265,8 +294,8 @@ export class PixelHudRenderer {
           this.drawText(`X${tgt.lockCount}`, tx + boxHalf + 3, ty - 2, '#ff5c6c', 'left');
         }
 
-        // HP bar under enemy bracket
-        if (!tgt.isBeacon && !tgt.isCrate && !tgt.isBase && tgt.hpRatio < 1) {
+        // HP bar under enemy bracket (always visible on Hard-Locked target)
+        if (!tgt.isBeacon && !tgt.isCrate && !tgt.isBase && (tgt.hpRatio < 1 || tgt.isHardLocked)) {
           const bw = boxHalf * 2;
           ctx.fillStyle = 'rgba(0,0,0,0.75)';
           ctx.fillRect(tx - boxHalf, ty + boxHalf + 2, bw + 1, 2);
@@ -276,7 +305,7 @@ export class PixelHudRenderer {
 
         // Distance readout
         this.drawText(`${Math.round(tgt.distance)}M`, tx, ty + boxHalf + 5, col, 'center');
-      } else if (!tgt.isCrate || tgt.distance < 320) {
+      } else if (!tgt.isCrate || tgt.distance < 320 || tgt.isHardLocked) {
         // Off-screen directional indicator pinned near edge
         let dx = tgt.screenX - 0.5;
         let dy = tgt.screenY - 0.5;
@@ -287,11 +316,23 @@ export class PixelHudRenderer {
         const ang = Math.atan2(dy, dx);
         const rx = Math.round(cx + Math.cos(ang) * (w * 0.42));
         const ry = Math.round(cy + Math.sin(ang) * (h * 0.4));
-        const col = tgt.isFriendly || tgt.isBase ? '#3ef0d0' : tgt.isBeacon || tgt.isCrate ? '#ffd23f' : '#ff4757';
+        const col = tgt.isHardLocked
+          ? '#ffd23f'
+          : tgt.isFriendly || tgt.isBase
+            ? '#3ef0d0'
+            : tgt.isBeacon || tgt.isCrate
+              ? '#ffd23f'
+              : '#ff4757';
         ctx.fillStyle = col;
-        ctx.fillRect(rx - 1, ry - 1, 3, 3);
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(rx, ry, 1, 1);
+        if (tgt.isHardLocked) {
+          ctx.fillRect(rx - 2, ry - 2, 5, 5);
+          ctx.fillStyle = '#ff3b4e';
+          ctx.fillRect(rx - 1, ry - 1, 3, 3);
+        } else {
+          ctx.fillRect(rx - 1, ry - 1, 3, 3);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(rx, ry, 1, 1);
+        }
       }
     }
 
@@ -327,9 +368,11 @@ export class PixelHudRenderer {
       }
     }
 
-    // Active multi-lock count below reticle
+    // Active Hard-Lock & Multi-Lock status near reticle
     if (snap.activeLockCount > 0 || snap.missileCharging) {
       this.drawText(`LOCK ${snap.activeLockCount}/${snap.maxLocks}`, cx, cy + fcsR + 4, '#ff9d2e', 'center');
+    } else if (snap.hardLockedLabel) {
+      this.drawText(`TGT:${snap.hardLockedLabel.slice(0, 12)}`, cx, cy + fcsR + 4, '#ffd23f', 'center');
     }
 
     // 5. Left & Right Ace-Combat Style Speed / Altitude Tapes + Stance tag (GND / FALL / ALT)
