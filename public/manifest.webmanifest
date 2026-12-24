@@ -1,0 +1,29 @@
+{
+  "name": "RoboRealm: Cloudline Protocol",
+  "short_name": "RoboRealm",
+  "description": "High-speed 3D pixel-art mecha action game with modular customization, Hard-Lock targeting, and aerial melee combos.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#0b1017",
+  "theme_color": "#0b1017",
+  "categories": [
+    "games",
+    "action"
+  ],
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
