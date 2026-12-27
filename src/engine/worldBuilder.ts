@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { SkyTheme } from '../types';
-import { createCloudSeaTexture, createSkyDomeTexture, createStructureTexture } from './pixelTextures';
+import {
+  createCloudSeaTexture,
+  createSkyDomeTexture,
+  createStructureTexture,
+  createTerrainPixelTexture,
+} from './pixelTextures';
 import { buildAegisCarrierBase } from './mechBuilder';
 
 export interface WalkableDeck {
@@ -11,6 +16,14 @@ export interface WalkableDeck {
   topY: number;
 }
 
+export interface BoostGate {
+  id: string;
+  pos: THREE.Vector3;
+  dir: THREE.Vector3;
+  mesh: THREE.Group;
+  cooldown: number;
+}
+
 export interface PixelWorld {
   group: THREE.Group;
   cloudLayerMain: THREE.Mesh;
@@ -18,7 +31,12 @@ export interface PixelWorld {
   orbitalRing: THREE.Mesh;
   colliders: Array<{ x: number; z: number; radius: number; topY: number }>;
   walkableDecks: WalkableDeck[];
+  boostGates: BoostGate[];
   worldRadius: number;
+  /** Returns exact terrain height at (x, z) or null if over open cloud sea */
+  getTerrainHeight: (x: number, z: number) => number | null;
+  /** Temporarily darkens sky & fog during Genshin/WuWa Ultimate Cutscene! */
+  setCinematicEclipse: (amount: number, tintHex?: string) => void;
   update: (dt: number, playerPos: THREE.Vector3) => void;
 }
 
@@ -39,15 +57,143 @@ const LIGHT_CONFIG: Record<SkyTheme, { hemiSky: number; hemiGround: number; sun:
 };
 
 /**
- * Builds the 3D pixel-art Cloud Sea, floating Stratum megastructure spires,
- * colossal distant Orbital Ring, walkable decks, and dithered pixel sky dome.
+ * Deterministic multi-island sculpted height function for the 3D Open World Archipelago.
+ * Returns null where the ocean of clouds opens up, or a smooth terraced ground elevation (y = 8..96).
+ */
+function sampleOpenWorldTerrain(x: number, z: number): number | null {
+  // 5 Major Floating Continents & Islands (smooth radial Gaussian plateaus + terraced ridges!)
+  const islands: Array<{ cx: number; cz: number; r: number; h: number; ridge: number }> = [
+    // 1. Central Emerald Plateau (right beside Aegis-7 Sky Carrier!)
+    { cx: -115, cz: 35, r: 145, h: 48, ridge: 10 },
+    // 2. NW Sky-Spire Terrace Island
+    { cx: -395, cz: -335, r: 220, h: 58, ridge: 14 },
+    // 3. NE Sunken Arsenal Canyon Mesa
+    { cx: 415, cz: -360, r: 215, h: 62, ridge: 16 },
+    // 4. SW Tempest Archipelago Peaks
+    { cx: -415, cz: 350, r: 210, h: 56, ridge: 18 },
+    // 5. SE Orbital Citadel Basalt Plateau
+    { cx: 420, cz: 380, r: 235, h: 66, ridge: 15 },
+    // Connecting Mid-Sea Stepping Islands for epic ground-skating & jump chains!
+    { cx: 0, cz: -310, r: 105, h: 38, ridge: 8 },
+    { cx: 0, cz: 330, r: 110, h: 40, ridge: 9 },
+    { cx: 240, cz: 45, r: 100, h: 44, ridge: 10 },
+    { cx: -255, cz: -35, r: 105, h: 42, ridge: 8 },
+  ];
+
+  let maxH = -999;
+  for (const isl of islands) {
+    const dx = x - isl.cx;
+    const dz = z - isl.cz;
+    const d = Math.hypot(dx, dz);
+    if (d > isl.r * 1.15) continue;
+    const norm = Math.max(0, 1 - (d / isl.r) ** 2);
+    // Flat-topped plateau profile with stepped hillside slopes
+    const plateau = Math.pow(norm, 0.55) * isl.h;
+    const undulation =
+      (Math.sin(x * 0.022 + z * 0.015) * 0.55 + Math.cos(z * 0.028 - x * 0.012) * 0.45) * isl.ridge * norm;
+    // Gentle voxel-like terracing for authentic 3D pixel landscape feel while staying smooth to walk!
+    const rawH = plateau + undulation;
+    const terraced = Math.floor(rawH / 4.5) * 4.5 + ((rawH % 4.5) * 0.65);
+    if (terraced > maxH) maxH = terraced;
+  }
+
+  if (maxH < 4) return null;
+  return maxH;
+}
+
+function buildVoxelTree(x: number, y: number, z: number, scale = 1, tint = 0x3b7a4a): THREE.Group {
+  const g = new THREE.Group();
+  const trunk = new THREE.Mesh(
+    new THREE.BoxGeometry(2.2 * scale, 7 * scale, 2.2 * scale),
+    new THREE.MeshLambertMaterial({ color: 0x5c3d28 })
+  );
+  trunk.position.y = 3.5 * scale;
+  g.add(trunk);
+
+  const leafMat = new THREE.MeshLambertMaterial({ color: tint });
+  const leafHi = new THREE.MeshLambertMaterial({ color: 0x6ab565 });
+  const c1 = new THREE.Mesh(new THREE.BoxGeometry(8 * scale, 4.5 * scale, 8 * scale), leafMat);
+  c1.position.y = 8.2 * scale;
+  const c2 = new THREE.Mesh(new THREE.BoxGeometry(5.6 * scale, 4 * scale, 5.6 * scale), leafHi);
+  c2.position.y = 12 * scale;
+  const c3 = new THREE.Mesh(new THREE.BoxGeometry(3.2 * scale, 3 * scale, 3.2 * scale), leafHi);
+  c3.position.y = 14.8 * scale;
+  g.add(c1, c2, c3);
+  g.position.set(x, y, z);
+  return g;
+}
+
+function buildCrystalCluster(x: number, y: number, z: number, colorHex: string): THREE.Group {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshBasicMaterial({ color: colorHex });
+  for (let i = 0; i < 3; i++) {
+    const h = 7 + i * 3.5;
+    const shard = new THREE.Mesh(new THREE.BoxGeometry(2.2, h, 2.2), mat);
+    shard.position.set((i - 1) * 2.2, h * 0.45, (i % 2) * 1.8);
+    shard.rotation.z = (i - 1) * 0.22;
+    shard.rotation.x = (i % 2 === 0 ? 1 : -1) * 0.14;
+    g.add(shard);
+  }
+  g.position.set(x, y, z);
+  return g;
+}
+
+function buildWindTurbine(x: number, y: number, z: number): { group: THREE.Group; rotor: THREE.Group } {
+  const group = new THREE.Group();
+  const poleMat = new THREE.MeshLambertMaterial({ color: 0xcbd5e1 });
+  const bladeMat = new THREE.MeshLambertMaterial({ color: 0xff9d2e });
+
+  const pole = new THREE.Mesh(new THREE.BoxGeometry(2.4, 34, 2.4), poleMat);
+  pole.position.y = 17;
+  group.add(pole);
+
+  const hub = new THREE.Mesh(new THREE.BoxGeometry(4, 4, 6), poleMat);
+  hub.position.set(0, 34, 0);
+  group.add(hub);
+
+  const rotor = new THREE.Group();
+  rotor.position.set(0, 34, 3.6);
+  for (let i = 0; i < 3; i++) {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(1.6, 15, 0.6), bladeMat);
+    const holder = new THREE.Group();
+    holder.rotation.z = (i / 3) * Math.PI * 2;
+    b.position.y = 7.5;
+    holder.add(b);
+    rotor.add(holder);
+  }
+  group.add(rotor);
+  group.position.set(x, y, z);
+  return { group, rotor };
+}
+
+function buildBoostGateMesh(colorHex: string): THREE.Group {
+  const g = new THREE.Group();
+  const frameMat = new THREE.MeshLambertMaterial({ color: 0x263445 });
+  const glowMat = new THREE.MeshBasicMaterial({ color: colorHex });
+  const outer = new THREE.Mesh(new THREE.TorusGeometry(13.5, 1.3, 4, 12), frameMat);
+  const inner = new THREE.Mesh(new THREE.TorusGeometry(11.6, 0.65, 4, 12), glowMat);
+  g.add(outer, inner);
+  // 4 glowing corner pylons
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
+    const pylon = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.4, 3.2), glowMat);
+    pylon.position.set(Math.cos(a) * 14.2, Math.sin(a) * 14.2, 0);
+    g.add(pylon);
+  }
+  return g;
+}
+
+/**
+ * Builds the 3D pixel-art Mission/Arena Cloud Sea world.
  */
 export function buildPixelWorld(scene: THREE.Scene, theme: SkyTheme, isArena = false): PixelWorld {
   const group = new THREE.Group();
   scene.add(group);
 
-  scene.fog = new THREE.Fog(FOG_COLORS[theme], 260, 960);
-  scene.background = new THREE.Color(FOG_COLORS[theme]);
+  const baseFogColor = new THREE.Color(FOG_COLORS[theme]);
+  const fog = new THREE.Fog(baseFogColor.getHex(), 260, 960);
+  scene.fog = fog;
+  scene.background = baseFogColor.clone();
 
   const lc = LIGHT_CONFIG[theme];
   const hemi = new THREE.HemisphereLight(lc.hemiSky, lc.hemiGround, 0.95);
@@ -57,15 +203,11 @@ export function buildPixelWorld(scene: THREE.Scene, theme: SkyTheme, isArena = f
   dir.position.set(160, 240, -140);
   group.add(dir);
 
-  // Dithered Pixel Sky Dome (follows player)
   const skyTex = createSkyDomeTexture(theme);
-  const skyDome = new THREE.Mesh(
-    new THREE.SphereGeometry(1050, 20, 14),
-    new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false })
-  );
+  const skyDomeMat = new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false });
+  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(1050, 20, 14), skyDomeMat);
   group.add(skyDome);
 
-  // Colossal Orbital Ring arching across the upper sky
   const ringMat = new THREE.MeshBasicMaterial({
     color: theme === 'crimson' ? 0xff7f50 : theme === 'orbit' ? 0x6ce8ff : 0xc8d9e8,
     fog: false,
@@ -75,7 +217,6 @@ export function buildPixelWorld(scene: THREE.Scene, theme: SkyTheme, isArena = f
   orbitalRing.rotation.set(Math.PI * 0.36, 0.25, 0.15);
   group.add(orbitalRing);
 
-  // Cloud Sea Base Deck (y = -18)
   const cloudTex = createCloudSeaTexture(theme);
   const cloudLayerMain = new THREE.Mesh(
     new THREE.PlaneGeometry(3200, 3200),
@@ -85,7 +226,6 @@ export function buildPixelWorld(scene: THREE.Scene, theme: SkyTheme, isArena = f
   cloudLayerMain.position.y = -18;
   group.add(cloudLayerMain);
 
-  // High wispy pixel cloud bank
   const cloudHighTex = createCloudSeaTexture(theme);
   const cloudLayerHigh = new THREE.Mesh(
     new THREE.PlaneGeometry(3200, 3200),
@@ -98,11 +238,12 @@ export function buildPixelWorld(scene: THREE.Scene, theme: SkyTheme, isArena = f
   const accent = theme === 'crimson' ? '#ff5e4d' : theme === 'orbit' ? '#3ef0d0' : '#ff9d2e';
   const spireTex = createStructureTexture(accent);
   const spireMat = new THREE.MeshLambertMaterial({ map: spireTex });
-  const capMat = new THREE.MeshLambertMaterial({ color: 0x3b4959 });
+  const capMat = new THREE.MeshLambertMaterial({ map: createTerrainPixelTexture('plaza', 2) });
   const beaconMat = new THREE.MeshBasicMaterial({ color: accent });
 
   const colliders: Array<{ x: number; z: number; radius: number; topY: number }> = [];
   const walkableDecks: WalkableDeck[] = [];
+  const boostGates: BoostGate[] = [];
 
   if (isArena) {
     const pylonCount = 8;
@@ -170,12 +311,24 @@ export function buildPixelWorld(scene: THREE.Scene, theme: SkyTheme, isArena = f
       });
     }
 
-    // Walkable floating pixel sky-bridge connecting northern spires
     const bridge = new THREE.Mesh(new THREE.BoxGeometry(330, 7, 18), capMat);
     bridge.position.set(5, 86, -165);
     group.add(bridge);
     walkableDecks.push({ minX: -160, maxX: 170, minZ: -174, maxZ: -156, topY: 89.5 });
   }
+
+  let eclipseAmount = 0;
+  const eclipseColor = new THREE.Color(0x090e1c);
+  const setCinematicEclipse = (amount: number, tintHex?: string) => {
+    eclipseAmount = Math.max(0, Math.min(1, amount));
+    if (tintHex) eclipseColor.set(tintHex).multiplyScalar(0.18);
+    else eclipseColor.setHex(0x090e1c);
+    const cur = baseFogColor.clone().lerp(eclipseColor, eclipseAmount * 0.88);
+    fog.color.copy(cur);
+    (scene.background as THREE.Color).copy(cur);
+    skyDomeMat.color.setHex(0xffffff).lerp(new THREE.Color(0x1b2438), eclipseAmount * 0.82);
+    dir.intensity = lc.sunInt * (1 - eclipseAmount * 0.55);
+  };
 
   const update = (dt: number, playerPos: THREE.Vector3) => {
     skyDome.position.copy(playerPos);
@@ -192,54 +345,56 @@ export function buildPixelWorld(scene: THREE.Scene, theme: SkyTheme, isArena = f
     orbitalRing,
     colliders,
     walkableDecks,
+    boostGates,
     worldRadius: isArena ? 235 : 410,
+    getTerrainHeight: () => null,
+    setCinematicEclipse,
     update,
   };
 }
 
 /**
- * Builds the expansive Semi-Open World "OPEN SECTOR" across 5 interconnected Cloud Sea zones:
- * - Central Hub: AEGIS-7 Sky Carrier (walkable flight deck + repair/dock field)
- * - NW: Sky-Spire District (megastructure towers & walkable sky-bridges)
- * - NE: Derelict Arsenal (tilted ruined sky-cruiser & salvage debris)
- * - SW: Tempest Pylons (tall cyan storm energy towers)
- * - SE: Orbital Elevator Spire (colossal mega-pillar domain of World Boss)
+ * Builds the GRAND 3D PIXEL-ART OPEN WORLD ARCHIPELAGO ("OPEN SECTOR"):
+ * - True sculpted heightfield floating islands with biome-tinted pixel terrain (walkable & skateable!)
+ * - 5 Distinct Biomes with dynamic fog/sun atmosphere interpolation
+ * - Walkable AEGIS-7 Sky Carrier, Voxel Pine Groves, Spinning Wind Turbines, Crystal Outcrops,
+ *   Sky-Traffic Shuttles, and 6 Supersonic Aerial Boost Gates!
  */
 export function buildOpenWorld(scene: THREE.Scene): PixelWorld {
   const group = new THREE.Group();
   scene.add(group);
 
-  scene.fog = new THREE.Fog(0x887670, 320, 1150);
-  scene.background = new THREE.Color(0x887670);
+  const curFogColor = new THREE.Color(0x8fa1ad);
+  const fog = new THREE.Fog(curFogColor.getHex(), 340, 1280);
+  scene.fog = fog;
+  scene.background = curFogColor.clone();
 
-  const hemi = new THREE.HemisphereLight(0xffe7c2, 0x2c3c4f, 0.98);
+  const hemi = new THREE.HemisphereLight(0xffe7c2, 0x2c3c4f, 1.0);
   group.add(hemi);
 
-  const dir = new THREE.DirectionalLight(0xffcb85, 1.35);
-  dir.position.set(220, 320, -180);
+  const dir = new THREE.DirectionalLight(0xffd28f, 1.4);
+  dir.position.set(240, 360, -180);
   group.add(dir);
 
   // Sky dome & colossal Orbital Ring
   const skyTex = createSkyDomeTexture('dawn');
-  const skyDome = new THREE.Mesh(
-    new THREE.SphereGeometry(1200, 20, 14),
-    new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false })
-  );
+  const skyDomeMat = new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false });
+  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(1350, 20, 14), skyDomeMat);
   group.add(skyDome);
 
   const orbitalRing = new THREE.Mesh(
-    new THREE.TorusGeometry(820, 11, 6, 48),
-    new THREE.MeshBasicMaterial({ color: 0xd9e8f5, fog: false })
+    new THREE.TorusGeometry(880, 12, 6, 48),
+    new THREE.MeshBasicMaterial({ color: 0xe3f0fa, fog: false })
   );
-  orbitalRing.position.set(220, 160, -200);
+  orbitalRing.position.set(220, 180, -200);
   orbitalRing.rotation.set(Math.PI * 0.34, 0.3, 0.14);
   group.add(orbitalRing);
 
   // Expansive Cloud Sea
   const cloudTex = createCloudSeaTexture('dawn');
-  cloudTex.repeat.set(28, 28);
+  cloudTex.repeat.set(32, 32);
   const cloudLayerMain = new THREE.Mesh(
-    new THREE.PlaneGeometry(4200, 4200),
+    new THREE.PlaneGeometry(4600, 4600),
     new THREE.MeshBasicMaterial({ map: cloudTex })
   );
   cloudLayerMain.rotation.x = -Math.PI * 0.5;
@@ -247,29 +402,120 @@ export function buildOpenWorld(scene: THREE.Scene): PixelWorld {
   group.add(cloudLayerMain);
 
   const cloudHighTex = createCloudSeaTexture('colosseum');
-  cloudHighTex.repeat.set(24, 24);
+  cloudHighTex.repeat.set(26, 26);
   const cloudLayerHigh = new THREE.Mesh(
-    new THREE.PlaneGeometry(4200, 4200),
-    new THREE.MeshBasicMaterial({ map: cloudHighTex, transparent: true, opacity: 0.25, side: THREE.DoubleSide })
+    new THREE.PlaneGeometry(4600, 4600),
+    new THREE.MeshBasicMaterial({ map: cloudHighTex, transparent: true, opacity: 0.24, side: THREE.DoubleSide })
   );
   cloudLayerHigh.rotation.x = Math.PI * 0.5;
-  cloudLayerHigh.position.y = 355;
+  cloudLayerHigh.position.y = 370;
   group.add(cloudLayerHigh);
+
+  // --- SCULPTED 3D PIXEL HEIGHTFIELD ARCHIPELAGO MESH ---
+  const segs = 112;
+  const span = 1760;
+  const terrainGeo = new THREE.PlaneGeometry(span, span, segs, segs);
+  terrainGeo.rotateX(-Math.PI * 0.5);
+  const posAttr = terrainGeo.attributes.position as THREE.BufferAttribute;
+  const colors = new Float32Array(posAttr.count * 3);
+  const tmpCol = new THREE.Color();
+
+  for (let i = 0; i < posAttr.count; i++) {
+    const vx = posAttr.getX(i);
+    const vz = posAttr.getZ(i);
+    const h = sampleOpenWorldTerrain(vx, vz);
+    const finalY = h !== null ? h : -28; // Submerge sea gaps cleanly under cloud sea
+    posAttr.setY(i, finalY);
+
+    // Biome-specific vertex tinting blended over crisp pixel rock/grass texture!
+    if (h === null || h < 12) {
+      tmpCol.setHex(0x4b5866); // Cliff base rock
+    } else if (vx > 110 && vz < -80) {
+      // NE Sunken Arsenal Canyon (warm mesa amber/terracotta)
+      tmpCol.setHex(h > 44 ? 0xd98a5b : 0x9e593d);
+    } else if (vx < -110 && vz > 90) {
+      // SW Tempest Archipelago (stormy slate blue & mineral cyan)
+      tmpCol.setHex(h > 40 ? 0x52748c : 0x314659);
+    } else if (vx > 110 && vz > 100) {
+      // SE Orbital Citadel (dark volcanic basalt + crimson ore ridges)
+      tmpCol.setHex(h > 46 ? 0x585c6b : 0x353945);
+    } else if (vx < -130 && vz < -110) {
+      // NW Sky-Spire Terrace (industrial highland olive/slate)
+      tmpCol.setHex(h > 42 ? 0x6f966a : 0x4b6352);
+    } else {
+      // Central Emerald Plateau & Stepping Islands (lush bright pixel grass!)
+      tmpCol.setHex(h > 30 ? 0x6eb86e : 0x4c8a56);
+    }
+
+    colors[i * 3] = tmpCol.r;
+    colors[i * 3 + 1] = tmpCol.g;
+    colors[i * 3 + 2] = tmpCol.b;
+  }
+  terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  terrainGeo.computeVertexNormals();
+
+  const terrainMat = new THREE.MeshLambertMaterial({
+    map: createTerrainPixelTexture('grass', 38),
+    vertexColors: true,
+    flatShading: true, // Crisp faceted low-poly pixel terrain cliffs!
+  });
+  const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
+  group.add(terrainMesh);
 
   const colliders: Array<{ x: number; z: number; radius: number; topY: number }> = [];
   const walkableDecks: WalkableDeck[] = [];
+  const boostGates: BoostGate[] = [];
+  const turbines: THREE.Group[] = [];
+  const trafficShuttles: Array<{ mesh: THREE.Mesh; center: THREE.Vector3; radius: number; speed: number; y: number; phase: number }> = [];
 
-  // --- 1. CENTRAL BASE: AEGIS-7 SKY CARRIER (0, 68, 0) ---
+  // --- 1. CENTRAL BASE: AEGIS-7 SKY CARRIER (0, 68, 0) + EMERALD PLATEAU PROPS ---
   const aegis = buildAegisCarrierBase();
   aegis.position.set(0, 68, 0);
   group.add(aegis);
   walkableDecks.push({ minX: -21, maxX: 21, minZ: -43, maxZ: 43, topY: 68.2 });
 
+  // Populate Emerald Plateau & stepping islands with Voxel Pine Groves & Spinning Wind Turbines!
+  const treeSpots = [
+    [-95, 10], [-135, 55], [-160, 15], [-85, 75], [-145, -15], [-110, 90],
+    [-245, -25], [-270, -55], [225, 35], [260, 65], [-20, -295], [25, -325],
+    [-35, 320], [30, 350], [-320, -250], [-420, -260],
+  ];
+  for (const [tx, tz] of treeSpots) {
+    const ty = sampleOpenWorldTerrain(tx, tz);
+    if (ty !== null && ty > 14) {
+      group.add(buildVoxelTree(tx, ty - 1, tz, 0.9 + ((Math.abs(tx) % 5) * 0.14)));
+    }
+  }
+
+  const turbineSpots = [
+    [-125, 42], [-255, -35], [240, 45], [0, -310],
+  ];
+  for (const [wx, wz] of turbineSpots) {
+    const wy = sampleOpenWorldTerrain(wx, wz);
+    if (wy !== null) {
+      const tb = buildWindTurbine(wx, wy - 1, wz);
+      group.add(tb.group);
+      turbines.push(tb.rotor);
+    }
+  }
+
+  // Glowing Crystal Outcrops in Tempest Archipelago & Orbital Citadel
+  const crystalSpots: Array<[number, number, string]> = [
+    [-385, 355, '#3ef0d0'], [-455, 320, '#7cf7ff'], [-340, 410, '#3ef0d0'],
+    [350, 390, '#ff3b4e'], [470, 430, '#ff9d2e'], [410, 310, '#ff3b4e'],
+  ];
+  for (const [cx, cz, col] of crystalSpots) {
+    const cy = sampleOpenWorldTerrain(cx, cz);
+    if (cy !== null) {
+      group.add(buildCrystalCluster(cx, cy - 1, cz, col));
+    }
+  }
+
   const matAmberTower = new THREE.MeshLambertMaterial({ map: createStructureTexture('#ff9d2e') });
   const matCyanTower = new THREE.MeshLambertMaterial({ map: createStructureTexture('#3ef0d0') });
   const matCrimsonTower = new THREE.MeshLambertMaterial({ map: createStructureTexture('#ff4757') });
-  const matDeck = new THREE.MeshLambertMaterial({ color: 0x394859 });
-  const matRuin = new THREE.MeshLambertMaterial({ color: 0x454e59 });
+  const matDeck = new THREE.MeshLambertMaterial({ map: createTerrainPixelTexture('plaza', 3) });
+  const matRuin = new THREE.MeshLambertMaterial({ map: createTerrainPixelTexture('canyon', 3) });
   const glowAmber = new THREE.MeshBasicMaterial({ color: 0xff9d2e });
   const glowCyan = new THREE.MeshBasicMaterial({ color: 0x3ef0d0 });
   const glowCrimson = new THREE.MeshBasicMaterial({ color: 0xff3b4e });
@@ -298,21 +544,19 @@ export function buildOpenWorld(scene: THREE.Scene): PixelWorld {
     });
   };
 
-  // --- 2. NORTH-WEST: SKY-SPIRE DISTRICT ---
+  // --- 2. NORTH-WEST: SKY-SPIRE METROPOLIS ---
   addSpire(-340, -280, 36, 175, matAmberTower, glowAmber);
   addSpire(-480, -390, 44, 215, matAmberTower, glowAmber);
   addSpire(-250, -450, 32, 160, matAmberTower, glowAmber);
   addSpire(-520, -200, 38, 150, matAmberTower, glowAmber);
-  // Walkable Sky-Bridge between NW towers
   const nwBridge = new THREE.Mesh(new THREE.BoxGeometry(220, 7, 22), matDeck);
   nwBridge.position.set(-410, 118, -335);
   nwBridge.rotation.y = 0.55;
   group.add(nwBridge);
 
-  // --- 3. NORTH-EAST: DERELICT ARSENAL (Ruined Sky-Cruiser & Floating Platforms) ---
+  // --- 3. NORTH-EAST: SUNKEN ARSENAL CANYON ---
   addSpire(360, -320, 42, 145, matRuin, glowAmber);
   addSpire(500, -420, 34, 185, matRuin, glowAmber);
-  // Giant tilted derelict hull landmark
   const wreck = new THREE.Mesh(new THREE.BoxGeometry(46, 22, 150), matRuin);
   wreck.position.set(420, 92, -370);
   wreck.rotation.set(0.18, -0.5, 0.24);
@@ -321,22 +565,20 @@ export function buildOpenWorld(scene: THREE.Scene): PixelWorld {
   wreckGlow.position.set(420, 102, -370);
   group.add(wreckGlow);
 
-  // --- 4. SOUTH-WEST: TEMPEST PYLONS (Tall Cyan Energy Spires) ---
+  // --- 4. SOUTH-WEST: TEMPEST ARCHIPELAGO ---
   addSpire(-360, 310, 28, 220, matCyanTower, glowCyan);
   addSpire(-490, 410, 30, 245, matCyanTower, glowCyan);
   addSpire(-260, 440, 26, 190, matCyanTower, glowCyan);
   addSpire(-530, 220, 28, 185, matCyanTower, glowCyan);
-  // Connecting horizontal energy conduit beam
   const conduit = new THREE.Mesh(new THREE.BoxGeometry(210, 4, 4), glowCyan);
   conduit.position.set(-425, 165, 360);
   conduit.rotation.y = -0.65;
   group.add(conduit);
 
-  // --- 5. SOUTH-EAST: ORBITAL ELEVATOR SPIRE (Domain of OMEGA ARCHON World Boss!) ---
+  // --- 5. SOUTH-EAST: ORBITAL ELEVATOR CITADEL (WORLD BOSS DOMAIN) ---
   addSpire(420, 380, 68, 360, matCrimsonTower, glowCrimson);
-  // Massive orbital collar rings around the colossal spire
-  for (const ry of [125, 210]) {
-    const collar = new THREE.Mesh(new THREE.TorusGeometry(62, 6, 4, 12), matDeck);
+  for (const ry of [125, 210, 290]) {
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(64, 6, 4, 14), matDeck);
     collar.rotation.x = Math.PI * 0.5;
     collar.position.set(420, ry, 380);
     group.add(collar);
@@ -344,18 +586,110 @@ export function buildOpenWorld(scene: THREE.Scene): PixelWorld {
   addSpire(280, 480, 32, 165, matCrimsonTower, glowCrimson);
   addSpire(540, 270, 34, 175, matCrimsonTower, glowCrimson);
 
-  // Outer perimeter marker spires
+  // Outer Perimeter Watchtowers
   addSpire(0, -560, 34, 190, matAmberTower, glowAmber);
   addSpire(0, 560, 34, 190, matCyanTower, glowCyan);
   addSpire(-620, 0, 34, 180, matCyanTower, glowCyan);
   addSpire(620, 0, 34, 180, matAmberTower, glowAmber);
 
+  // --- 6. SUPERSONIC AERIAL BOOST GATES (Connects all 5 zones!) ---
+  const gateDefs: Array<{ id: string; pos: [number, number, number]; target: [number, number, number]; color: string }> = [
+    { id: 'gate_nw', pos: [-165, 118, -145], target: [-340, 140, -280], color: '#ff9d2e' },
+    { id: 'gate_ne', pos: [175, 112, -165], target: [360, 130, -320], color: '#ffd23f' },
+    { id: 'gate_sw', pos: [-185, 128, 165], target: [-360, 155, 310], color: '#3ef0d0' },
+    { id: 'gate_se', pos: [195, 136, 185], target: [420, 170, 380], color: '#ff3b4e' },
+    { id: 'gate_north_ring', pos: [0, 148, -365], target: [360, 148, -320], color: '#3ef0d0' },
+    { id: 'gate_south_ring', pos: [0, 154, 365], target: [420, 170, 380], color: '#ffd23f' },
+  ];
+  for (const gd of gateDefs) {
+    const pos = new THREE.Vector3(...gd.pos);
+    const dirVec = new THREE.Vector3(...gd.target).sub(pos).normalize();
+    const mesh = buildBoostGateMesh(gd.color);
+    mesh.position.copy(pos);
+    mesh.lookAt(pos.clone().add(dirVec));
+    group.add(mesh);
+    boostGates.push({ id: gd.id, pos, dir: dirVec, mesh, cooldown: 0 });
+  }
+
+  // --- 7. DISTANT LIVING SKY-TRAFFIC SHUTTLES ---
+  const shuttleMat = new THREE.MeshBasicMaterial({ color: 0xffe4a8 });
+  for (let i = 0; i < 6; i++) {
+    const shuttle = new THREE.Mesh(new THREE.BoxGeometry(2.5, 1.5, 8.5), shuttleMat);
+    group.add(shuttle);
+    trafficShuttles.push({
+      mesh: shuttle,
+      center: new THREE.Vector3(i % 2 === 0 ? -360 : 0, 0, i % 2 === 0 ? -320 : 0),
+      radius: 170 + i * 55,
+      speed: (i % 2 === 0 ? 1 : -1) * (0.14 + i * 0.025),
+      y: 120 + (i % 3) * 42,
+      phase: i * 1.2,
+    });
+  }
+
+  // Dynamic Biome Atmosphere + Cinematic Eclipse Support
+  let eclipseAmount = 0;
+  const eclipseColor = new THREE.Color(0x090e1c);
+  const desiredFog = new THREE.Color(0x8fa1ad);
+  const desiredSun = new THREE.Color(0xffd28f);
+
+  const setCinematicEclipse = (amount: number, tintHex?: string) => {
+    eclipseAmount = Math.max(0, Math.min(1, amount));
+    if (tintHex) eclipseColor.set(tintHex).multiplyScalar(0.16);
+    else eclipseColor.setHex(0x090e1c);
+  };
+
+  let simTime = 0;
   const update = (dt: number, playerPos: THREE.Vector3) => {
+    simTime += dt;
     skyDome.position.copy(playerPos);
     cloudTex.offset.x += dt * 0.014;
     cloudTex.offset.y += dt * 0.007;
     cloudHighTex.offset.x -= dt * 0.009;
     orbitalRing.rotation.z += dt * 0.008;
+
+    // Spin wind turbines, boost gates, and living sky-traffic shuttles!
+    for (const r of turbines) r.rotation.z -= dt * 1.4;
+    for (const g of boostGates) {
+      g.mesh.rotation.z += dt * 0.85;
+      if (g.cooldown > 0) g.cooldown = Math.max(0, g.cooldown - dt);
+    }
+    for (const st of trafficShuttles) {
+      const a = simTime * st.speed + st.phase;
+      const nx = st.center.x + Math.cos(a) * st.radius;
+      const nz = st.center.z + Math.sin(a) * st.radius;
+      const nextX = st.center.x + Math.cos(a + 0.05 * Math.sign(st.speed)) * st.radius;
+      const nextZ = st.center.z + Math.sin(a + 0.05 * Math.sign(st.speed)) * st.radius;
+      st.mesh.position.set(nx, st.y, nz);
+      st.mesh.lookAt(nextX, st.y, nextZ);
+    }
+
+    // Dynamic Biome Atmosphere Shifting (smooth fog & sun blend!)
+    const baseDist = Math.hypot(playerPos.x, playerPos.z);
+    if (baseDist < 170) {
+      desiredFog.setHex(0x9ea8b0);
+      desiredSun.setHex(0xffd99c);
+    } else if (playerPos.x < 0 && playerPos.z < 0) {
+      desiredFog.setHex(0xb88b68); // NW Golden Sky-Spire
+      desiredSun.setHex(0xffc982);
+    } else if (playerPos.x >= 0 && playerPos.z < 0) {
+      desiredFog.setHex(0x9e5948); // NE Sunset Canyon
+      desiredSun.setHex(0xff9f68);
+    } else if (playerPos.x < 0 && playerPos.z >= 0) {
+      desiredFog.setHex(0x3a5469); // SW Storm Tempest
+      desiredSun.setHex(0xa8d6f0);
+    } else {
+      desiredFog.setHex(0x283652); // SE Deep Orbital Twilight
+      desiredSun.setHex(0x9ec8ff);
+    }
+
+    curFogColor.lerp(desiredFog, Math.min(1, dt * 1.6));
+    dir.color.lerp(desiredSun, Math.min(1, dt * 1.6));
+
+    const finalFog = curFogColor.clone().lerp(eclipseColor, eclipseAmount * 0.9);
+    fog.color.copy(finalFog);
+    (scene.background as THREE.Color).copy(finalFog);
+    skyDomeMat.color.setHex(0xffffff).lerp(new THREE.Color(0x161f33), eclipseAmount * 0.85);
+    dir.intensity = 1.4 * (1 - eclipseAmount * 0.55);
   };
 
   return {
@@ -365,7 +699,10 @@ export function buildOpenWorld(scene: THREE.Scene): PixelWorld {
     orbitalRing,
     colliders,
     walkableDecks,
-    worldRadius: 780,
+    boostGates,
+    worldRadius: 880,
+    getTerrainHeight: sampleOpenWorldTerrain,
+    setCinematicEclipse,
     update,
   };
 }

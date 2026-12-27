@@ -8,8 +8,11 @@ export interface HudTargetInfo {
   inFront: boolean;
   distance: number;
   hpRatio: number;
+  staggerRatio?: number; // 0..1 Armored Core ACS strain gauge
+  staggered?: boolean; // true during ACS OVERLOAD BREAK (1.75x DMG!)
   lockCount: number;
   isHardLocked?: boolean;
+  isTelegraphing?: boolean;
   isBoss: boolean;
   isFriendly?: boolean;
   isBeacon?: boolean;
@@ -17,6 +20,24 @@ export interface HudTargetInfo {
   isBase?: boolean;
   worldDx: number; // relative to player on XZ plane
   worldDz: number;
+}
+
+export interface HudDamagePopup {
+  screenX: number; // 0..1
+  screenY: number; // 0..1
+  text: string;
+  color: string;
+  big?: boolean;
+}
+
+export interface HudOverdriveCutin {
+  progress: number; // 0..1
+  title: string;
+  subtitle: string;
+  coreStyle: number;
+  primaryColor: string;
+  secondaryColor: string;
+  energyColor: string;
 }
 
 export interface CockpitTelemetry {
@@ -53,6 +74,7 @@ export interface HudSnapshot {
   pitchRad: number;
   rollRad: number;
   grounded: boolean;
+  groundSkating?: boolean;
   falling?: boolean;
   boosting: boolean;
   quickBoosting: boolean;
@@ -62,6 +84,7 @@ export interface HudSnapshot {
   missileReadyRatio: number; // 0..1
   meleeReadyRatio: number; // 0..1
   overdriveReadyRatio?: number; // 0..1
+  combatStance?: 'assault' | 'mobility' | 'aegis';
   activeLockCount: number;
   maxLocks: number;
   missileCharging: boolean;
@@ -72,6 +95,15 @@ export interface HudSnapshot {
   escortHpRatio?: number;
   bossName?: string;
   bossHpRatio?: number;
+  bossStaggerRatio?: number;
+  bossStaggered?: boolean;
+  comboCount?: number;
+  comboTimerRatio?: number; // 0..1
+  overclockRatio?: number; // >0 during Wuthering Waves / Silver Palace Perfect Dodge Slow-Mo!
+  gateBoostRatio?: number; // >0 after flying through an Aerial Boost Gate
+  bannerAlert?: string;
+  damagePopups?: HudDamagePopup[];
+  overdriveCutin?: HudOverdriveCutin;
   targets: HudTargetInfo[];
   timeSec: number;
   kills: number;
@@ -294,17 +326,39 @@ export class PixelHudRenderer {
           this.drawText(`X${tgt.lockCount}`, tx + boxHalf + 3, ty - 2, '#ff5c6c', 'left');
         }
 
-        // HP bar under enemy bracket (always visible on Hard-Locked target)
-        if (!tgt.isBeacon && !tgt.isCrate && !tgt.isBase && (tgt.hpRatio < 1 || tgt.isHardLocked)) {
+        // HP + Armored Core ACS Stagger bars under enemy bracket
+        if (!tgt.isBeacon && !tgt.isCrate && !tgt.isBase && (tgt.hpRatio < 1 || tgt.isHardLocked || (tgt.staggerRatio ?? 0) > 0.05)) {
           const bw = boxHalf * 2;
           ctx.fillStyle = 'rgba(0,0,0,0.75)';
           ctx.fillRect(tx - boxHalf, ty + boxHalf + 2, bw + 1, 2);
-          ctx.fillStyle = tgt.isFriendly ? '#3ef0d0' : '#ff4757';
+          ctx.fillStyle = tgt.isFriendly ? '#3ef0d0' : tgt.staggered ? '#ffd23f' : '#ff4757';
           ctx.fillRect(tx - boxHalf, ty + boxHalf + 2, Math.max(1, Math.round((bw + 1) * tgt.hpRatio)), 2);
+
+          if ((tgt.staggerRatio ?? 0) > 0.02 || tgt.staggered) {
+            ctx.fillStyle = 'rgba(0,0,0,0.75)';
+            ctx.fillRect(tx - boxHalf, ty + boxHalf + 4, bw + 1, 1);
+            ctx.fillStyle = tgt.staggered ? (Math.floor(snap.timeSec * 18) % 2 === 0 ? '#ffffff' : '#ff3b4e') : '#ffd23f';
+            ctx.fillRect(tx - boxHalf, ty + boxHalf + 4, Math.max(1, Math.round((bw + 1) * (tgt.staggered ? 1 : tgt.staggerRatio ?? 0))), 1);
+          }
+          if (tgt.staggered) {
+            this.drawText('BREAK!', tx, ty - boxHalf - (tgt.isHardLocked ? 14 : 6), '#ffd23f', 'center');
+          }
+        }
+
+        // Boss/Rival Attack Telegraph Warning (for timing Overclock Dodge [C] or Blade Parry [Q]!)
+        if (tgt.isTelegraphing) {
+          const blinkGold = Math.floor(snap.timeSec * 20) % 2 === 0;
+          const warnCol = blinkGold ? '#ffd23f' : '#ff2442';
+          const wy = ty - boxHalf - (tgt.isHardLocked ? 18 : 12);
+          ctx.fillStyle = 'rgba(18, 8, 12, 0.9)';
+          ctx.fillRect(tx - 5, wy - 1, 11, 7);
+          this.drawRectStroke(tx - 5, wy - 1, 11, 7, warnCol);
+          this.drawText('!', tx, wy, warnCol, 'center');
+          this.drawRectStroke(tx - boxHalf - 3, ty - boxHalf - 3, boxHalf * 2 + 7, boxHalf * 2 + 7, warnCol);
         }
 
         // Distance readout
-        this.drawText(`${Math.round(tgt.distance)}M`, tx, ty + boxHalf + 5, col, 'center');
+        this.drawText(`${Math.round(tgt.distance)}M`, tx, ty + boxHalf + 6, col, 'center');
       } else if (!tgt.isCrate || tgt.distance < 320 || tgt.isHardLocked) {
         // Off-screen directional indicator pinned near edge
         let dx = tgt.screenX - 0.5;
@@ -333,6 +387,17 @@ export class PixelHudRenderer {
           ctx.fillStyle = '#ffffff';
           ctx.fillRect(rx, ry, 1, 1);
         }
+      }
+    }
+
+    // 3.5 Floating Pixel Damage Numbers (Genshin / WuWa / Silver Palace combat juice!)
+    if (snap.damagePopups && snap.damagePopups.length > 0) {
+      for (const pop of snap.damagePopups) {
+        if (pop.screenX < 0.02 || pop.screenX > 0.98 || pop.screenY < 0.04 || pop.screenY > 0.94) continue;
+        const px = Math.round(pop.screenX * w);
+        const py = Math.round(pop.screenY * h);
+        this.drawText(pop.text, px + 1, py + 1, '#080c12', 'center');
+        this.drawText(pop.text, px, py, pop.color, 'center');
       }
     }
 
@@ -398,11 +463,11 @@ export class PixelHudRenderer {
     this.drawText(`${Math.round(snap.speed * 6)}`, cx - 50, cy - 2, '#3ef0d0', 'right');
     this.drawText('SPD', cx - 50, tapeY - 6, '#8fa6bd', 'right');
     this.drawText(`${Math.round(snap.altitude * 4)}`, cx + 51, cy - 2, snap.falling ? '#ff9d2e' : '#3ef0d0', 'left');
-    const altTag = snap.grounded ? 'GND' : snap.falling ? 'FALL' : 'ALT';
-    const altCol = snap.grounded ? '#ffd23f' : snap.falling ? '#ff5c6c' : '#8fa6bd';
+    const altTag = snap.groundSkating ? 'SKT' : snap.grounded ? 'GND' : snap.falling ? 'FALL' : 'ALT';
+    const altCol = snap.groundSkating ? '#3ef0d0' : snap.grounded ? '#ffd23f' : snap.falling ? '#ff5c6c' : '#8fa6bd';
     this.drawText(altTag, cx + 51, tapeY - 6, altCol, 'left');
 
-    // 6. Top Compass, Sector Zone Name & Boss / Escort Bar
+    // 6. Top Compass, Sector Zone Name & Boss / Escort Bar + ACS Stagger
     const deg = ((Math.round((-snap.headingRad * 180) / Math.PI) % 360) + 360) % 360;
     ctx.fillStyle = 'rgba(10, 16, 24, 0.65)';
     ctx.fillRect(cx - 38, 4, 76, 9);
@@ -414,14 +479,26 @@ export class PixelHudRenderer {
     }
 
     if (snap.bossName && snap.bossHpRatio !== undefined) {
-      const bw = Math.min(140, w - 80);
+      const bw = Math.min(144, w - 80);
       const bx = Math.floor((w - bw) * 0.5);
-      ctx.fillStyle = 'rgba(15, 8, 12, 0.8)';
+      ctx.fillStyle = 'rgba(15, 8, 12, 0.85)';
       ctx.fillRect(bx, 18, bw, 6);
-      ctx.fillStyle = '#ff3b4e';
+      ctx.fillStyle = snap.bossStaggered ? '#ffd23f' : '#ff3b4e';
       ctx.fillRect(bx + 1, 19, Math.max(1, Math.round((bw - 2) * snap.bossHpRatio)), 4);
-      this.drawRectStroke(bx, 18, bw, 6, '#ff9d2e');
-      this.drawText(snap.bossName, cx, 26, '#ff9d2e', 'center');
+      this.drawRectStroke(bx, 18, bw, 6, snap.bossStaggered ? '#ffffff' : '#ff9d2e');
+      if (snap.bossStaggerRatio !== undefined) {
+        ctx.fillStyle = 'rgba(12, 16, 24, 0.85)';
+        ctx.fillRect(bx + 8, 25, bw - 16, 2);
+        ctx.fillStyle = snap.bossStaggered ? '#ffffff' : '#ffd23f';
+        ctx.fillRect(bx + 8, 25, Math.round((bw - 16) * (snap.bossStaggered ? 1 : snap.bossStaggerRatio)), 2);
+      }
+      this.drawText(
+        snap.bossStaggered ? `${snap.bossName} // ACS BREAK!` : snap.bossName,
+        cx,
+        29,
+        snap.bossStaggered ? '#ffd23f' : '#ff9d2e',
+        'center'
+      );
     } else if (snap.escortHpRatio !== undefined) {
       const bw = 96;
       const bx = Math.floor((w - bw) * 0.5);
@@ -432,9 +509,38 @@ export class PixelHudRenderer {
       this.drawText('HERON-2 HULL', cx, 25, '#3ef0d0', 'center');
     }
 
-    // 7. Bottom-Left AP / EN / 4-Weapon Ready Bars (MSL / BLD / OVR)
+    // 6.5 Dynamic Style Rank & Hit Combo Counter (WuWa / Silver Palace / DMC style!)
+    if ((snap.comboCount ?? 0) >= 2 && !snap.overdriveCutin) {
+      const hits = snap.comboCount ?? 0;
+      const rank = hits >= 28 ? 'SS' : hits >= 18 ? 'S' : hits >= 12 ? 'A' : hits >= 7 ? 'B' : hits >= 4 ? 'C' : 'D';
+      const rankCol = hits >= 18 ? '#ff4cf0' : hits >= 12 ? '#ffd23f' : hits >= 7 ? '#ff9d2e' : '#3ef0d0';
+      const boxW = 48;
+      const boxX = w - boxW - 7;
+      const boxY = 30;
+      ctx.fillStyle = 'rgba(10, 14, 22, 0.78)';
+      ctx.fillRect(boxX, boxY, boxW, 18);
+      this.drawRectStroke(boxX, boxY, boxW, 18, rankCol);
+      this.drawText(`${hits} HIT`, boxX + 4, boxY + 3, '#edf2f7', 'left');
+      this.drawScaledText(rank, boxX + boxW - 4, boxY + 2, 2, rankCol, 'right');
+      ctx.fillStyle = '#1b2633';
+      ctx.fillRect(boxX + 3, boxY + 13, boxW - 6, 2);
+      ctx.fillStyle = rankCol;
+      ctx.fillRect(boxX + 3, boxY + 13, Math.round((boxW - 6) * (snap.comboTimerRatio ?? 1)), 2);
+    }
+
+    // 7. Bottom-Left Tactical Stance Pill + AP / EN / 4-Weapon Ready Bars (MSL / BLD / ULT)
     const panelX = 6;
     const panelY = h - 41;
+    if (snap.combatStance) {
+      const stLabel =
+        snap.combatStance === 'assault' ? 'X:ATK+' : snap.combatStance === 'mobility' ? 'X:SPD+' : 'X:DEF+';
+      const stCol =
+        snap.combatStance === 'assault' ? '#ff5c6c' : snap.combatStance === 'mobility' ? '#3ef0d0' : '#ffd23f';
+      ctx.fillStyle = 'rgba(10, 15, 22, 0.85)';
+      ctx.fillRect(panelX, panelY - 10, 34, 8);
+      this.drawRectStroke(panelX, panelY - 10, 34, 8, stCol);
+      this.drawText(stLabel, panelX + 17, panelY - 8, stCol, 'center');
+    }
     ctx.fillStyle = 'rgba(10, 15, 22, 0.8)';
     ctx.fillRect(panelX, panelY, 94, 36);
     this.drawRectStroke(panelX, panelY, 94, 36, 'rgba(255, 157, 46, 0.55)');
@@ -457,7 +563,7 @@ export class PixelHudRenderer {
     ctx.fillRect(panelX + 14, panelY + 11, Math.round(52 * enRatio), 5);
     this.drawText(`${Math.round(enRatio * 100)}%`, panelX + 91, panelY + 11, '#ffd27a', 'right');
 
-    // Missile [E], Melee Blade [Q], Overdrive Beam [R] readiness bars
+    // Missile [E], Melee Blade [Q], Overdrive Ultimate [R] readiness bars
     this.drawText('E:MSL', panelX + 3, panelY + 20, snap.missileReadyRatio >= 1 ? '#ffd23f' : '#6c7c8c');
     ctx.fillStyle = '#1b2633';
     ctx.fillRect(panelX + 25, panelY + 21, 20, 3);
@@ -471,10 +577,11 @@ export class PixelHudRenderer {
     ctx.fillRect(panelX + 70, panelY + 21, Math.round(20 * snap.meleeReadyRatio), 3);
 
     const ovrRatio = snap.overdriveReadyRatio ?? 1;
-    this.drawText('R:OVR', panelX + 3, panelY + 28, ovrRatio >= 1 ? '#ff4cf0' : '#6c7c8c');
+    const ovrPulse = ovrRatio >= 1 && Math.floor(snap.timeSec * 6) % 2 === 0;
+    this.drawText('R:ULT', panelX + 3, panelY + 28, ovrRatio >= 1 ? (ovrPulse ? '#ffffff' : '#ff4cf0') : '#6c7c8c');
     ctx.fillStyle = '#1b2633';
     ctx.fillRect(panelX + 25, panelY + 29, 65, 3);
-    ctx.fillStyle = ovrRatio >= 1 ? '#ff4cf0' : '#692a66';
+    ctx.fillStyle = ovrRatio >= 1 ? (ovrPulse ? '#ffd23f' : '#ff4cf0') : '#692a66';
     ctx.fillRect(panelX + 25, panelY + 29, Math.round(65 * ovrRatio), 3);
 
     // 8. Bottom-Right Pixel Radar Minimap
@@ -513,6 +620,27 @@ export class PixelHudRenderer {
     ctx.fillRect(radCx, radCy - 1, 1, 2);
     ctx.fillRect(radCx - 1, radCy + 1, 3, 1);
 
+    // 8.5 Overclock Perfect Dodge / Mach Boost Gate / Banner Alert
+    if ((snap.overclockRatio ?? 0) > 0.02) {
+      const oc = snap.overclockRatio ?? 0;
+      ctx.fillStyle = `rgba(62, 240, 208, ${(oc * 0.42).toFixed(2)})`;
+      ctx.fillRect(0, 0, w, 3);
+      ctx.fillRect(0, h - 3, w, 3);
+      ctx.fillRect(0, 0, 3, h);
+      ctx.fillRect(w - 3, 0, 3, h);
+      ctx.fillStyle = 'rgba(8, 22, 32, 0.85)';
+      ctx.fillRect(cx - 56, cy - 42, 112, 11);
+      this.drawRectStroke(cx - 56, cy - 42, 112, 11, '#3ef0d0');
+      this.drawText('OVERCLOCK DODGE!', cx, cy - 39, '#ffd23f', 'center');
+    } else if ((snap.gateBoostRatio ?? 0) > 0.02 || snap.bannerAlert) {
+      const msg = snap.bannerAlert ?? 'MACH GATE BOOST // EN 100%';
+      const bw = Math.min(w - 20, msg.length * 4 + 14);
+      ctx.fillStyle = 'rgba(8, 18, 28, 0.84)';
+      ctx.fillRect(cx - Math.floor(bw / 2), cy - 42, bw, 11);
+      this.drawRectStroke(cx - Math.floor(bw / 2), cy - 42, bw, 11, '#ffd23f');
+      this.drawText(msg, cx, cy - 39, '#3ef0d0', 'center');
+    }
+
     // 9. Damage Flash Vignette (pixelated border flash)
     if (snap.damageFlash > 0.02) {
       const a = Math.min(0.65, snap.damageFlash * 0.65);
@@ -521,6 +649,172 @@ export class PixelHudRenderer {
       ctx.fillRect(0, h - 4, w, 4);
       ctx.fillRect(0, 0, 4, h);
       ctx.fillRect(w - 4, 0, 4, h);
+    }
+
+    // 10. GENSHIN IMPACT / WUTHERING WAVES 100% PIXEL-ART ULTIMATE CUTSCENE OVERLAY!
+    if (snap.overdriveCutin) {
+      this.drawOverdriveCutscene(w, h, cx, cy, snap.overdriveCutin, snap.timeSec);
+    }
+  }
+
+  private drawScaledText(
+    text: string,
+    x: number,
+    y: number,
+    scale: number,
+    color: string,
+    align: 'left' | 'center' | 'right' = 'left'
+  ): void {
+    const clean = text.toUpperCase();
+    const charW = 4 * scale;
+    const totalW = clean.length * charW - scale;
+    let cursorX = Math.round(x);
+    if (align === 'center') cursorX = Math.round(x - totalW / 2);
+    else if (align === 'right') cursorX = Math.round(x - totalW);
+    const startY = Math.round(y);
+    this.ctx.fillStyle = color;
+
+    for (let i = 0; i < clean.length; i++) {
+      const ch = clean[i];
+      const glyph = FONT_3X5[ch] ?? FONT_3X5[' '];
+      for (let r = 0; r < glyph.length; r++) {
+        const row = glyph[r];
+        for (let c = 0; c < row.length; c++) {
+          if (row[c] === '1') {
+            this.ctx.fillRect(cursorX + c * scale, startY + r * scale, scale, scale);
+          }
+        }
+      }
+      cursorX += charW;
+    }
+  }
+
+  /**
+   * 100% Pixel-Art Anime Burst Cutscene Overlay (Genshin Impact / Wuthering Waves inspired!).
+   * Features: sliding black cinema letterbox bars, diagonal speed slashes, dynamic pixel mecha
+   * visor & wing-emblem cut-in banner, scaled pixel ultimate title, and 2-frame impact flash!
+   */
+  private drawOverdriveCutscene(
+    w: number,
+    h: number,
+    cx: number,
+    cy: number,
+    cut: HudOverdriveCutin,
+    timeSec: number
+  ): void {
+    const ctx = this.ctx;
+    const p = Math.max(0, Math.min(1, cut.progress));
+    const energy = cut.energyColor;
+    const secondary = cut.secondaryColor;
+    const primary = cut.primaryColor;
+
+    // 1. Sliding Cinema Letterbox Bars (in 0..0.12, hold, slide out 0.88..1.0)
+    const barAlpha = p < 0.12 ? p / 0.12 : p > 0.88 ? (1 - p) / 0.12 : 1;
+    const barH = Math.round(Math.max(16, h * 0.13) * barAlpha);
+    ctx.fillStyle = '#05080d';
+    ctx.fillRect(0, 0, w, barH);
+    ctx.fillRect(0, h - barH, w, barH);
+    if (barH > 2) {
+      ctx.fillStyle = energy;
+      ctx.fillRect(0, barH, w, 1);
+      ctx.fillRect(0, h - barH - 1, w, 1);
+    }
+
+    // 2. Sweeping Pixel Speed-Lines & Starlight Rays (during Stage 1 & 2 charge)
+    if (p < 0.72) {
+      ctx.fillStyle = energy;
+      for (let i = 0; i < 14; i++) {
+        const seed = i * 37.3 + Math.floor(timeSec * 30) * 11;
+        const ly = barH + 4 + Math.floor(((seed * 19) % Math.max(1, h - barH * 2 - 8)));
+        const lx = Math.floor(((seed * 43 + p * 460) % (w + 90)) - 60);
+        const len = 18 + (i % 4) * 14;
+        ctx.fillRect(lx, ly, len, i % 3 === 0 ? 2 : 1);
+      }
+      ctx.fillStyle = secondary;
+      ctx.fillRect(8, barH + 5, 10, 1);
+      ctx.fillRect(8, barH + 5, 1, 8);
+      ctx.fillRect(w - 18, barH + 5, 10, 1);
+      ctx.fillRect(w - 9, barH + 5, 1, 8);
+    }
+
+    // 3. ANIME PIXEL CUT-IN BANNER (0.10..0.70): Slides across lower-mid with pixel mecha crest & title!
+    if (p >= 0.1 && p <= 0.7) {
+      const slideIn = p < 0.2 ? (p - 0.1) / 0.1 : p > 0.62 ? (0.7 - p) / 0.08 : 1;
+      const clamped = Math.max(0, Math.min(1, slideIn));
+      const stripH = 34;
+      const stripY = h - barH - stripH - 7;
+      const slideOffset = Math.round((1 - clamped) * w * 0.45);
+
+      ctx.fillStyle = 'rgba(7, 11, 18, 0.92)';
+      ctx.fillRect(0, stripY, w, stripH);
+      ctx.fillStyle = energy;
+      ctx.fillRect(0, stripY, w, 2);
+      ctx.fillRect(0, stripY + stripH - 2, w, 2);
+      ctx.fillStyle = secondary;
+      ctx.fillRect(0, stripY + 3, Math.round(w * clamped), 1);
+
+      // Left Pixel Mecha Visor & Wing Emblem Cut-In Portrait (100% crisp pixel geometry!)
+      const px = 14 - slideOffset;
+      const py = stripY + 4;
+      ctx.fillStyle = '#0d1522';
+      ctx.fillRect(px, py, 34, 26);
+      this.drawRectStroke(px, py, 34, 26, energy);
+
+      // Glowing energy wings behind mecha head
+      ctx.fillStyle = energy;
+      ctx.fillRect(px + 2, py + 7, 7, 3);
+      ctx.fillRect(px + 4, py + 11, 5, 2);
+      ctx.fillRect(px + 25, py + 7, 7, 3);
+      ctx.fillRect(px + 25, py + 11, 5, 2);
+
+      // Armored pixel mecha helmet silhouette
+      ctx.fillStyle = primary;
+      ctx.fillRect(px + 11, py + 5, 12, 16);
+      ctx.fillRect(px + 9, py + 9, 16, 9);
+      ctx.fillStyle = secondary;
+      ctx.fillRect(px + 7, py + 4, 5, 2);
+      ctx.fillRect(px + 22, py + 4, 5, 2);
+      ctx.fillRect(px + 15, py + 3, 4, 3);
+
+      // Blazing anime visor eyes + horizontal lens flare!
+      ctx.fillStyle = '#0b1018';
+      ctx.fillRect(px + 11, py + 11, 12, 4);
+      ctx.fillStyle = energy;
+      if (cut.coreStyle === 2) {
+        ctx.fillRect(px + 14, py + 12, 6, 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(px + 16, py + 12, 2, 2);
+      } else {
+        ctx.fillRect(px + 12, py + 12, 4, 2);
+        ctx.fillRect(px + 18, py + 12, 4, 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(px + 13, py + 12, 2, 1);
+        ctx.fillRect(px + 19, py + 12, 2, 1);
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(px + 5, py + 12, 24, 1);
+
+      const tx = 56 + slideOffset;
+      this.drawText(cut.subtitle, tx, stripY + 6, secondary, 'left');
+      this.drawScaledText(cut.title, tx + 1, stripY + 15, 2, '#05080d', 'left');
+      this.drawScaledText(cut.title, tx, stripY + 14, 2, '#ffffff', 'left');
+      this.drawText('OVERDRIVE // MAX RESONANCE', w - 10, Math.max(2, barH - 8), energy, 'right');
+    }
+
+    // 4. IMPACT RELEASE FLASH FRAME (0.67..0.78) — Crisp Genshin/WuWa burst detonation flash!
+    if (p >= 0.67 && p <= 0.78) {
+      const fProg = (p - 0.67) / 0.11;
+      const flashAlpha = fProg < 0.28 ? fProg / 0.28 : 1 - (fProg - 0.28) / 0.72;
+      ctx.fillStyle = `rgba(255, 255, 255, ${(flashAlpha * 0.72).toFixed(2)})`;
+      ctx.fillRect(0, barH, w, h - barH * 2);
+      ctx.fillStyle = energy;
+      ctx.fillRect(0, cy - 2, w, 4);
+      ctx.fillRect(cx - 2, barH, 4, h - barH * 2);
+    }
+
+    // 5. Release Phase Title Stamp in bottom letterbox
+    if (p > 0.68 && barH >= 10) {
+      this.drawText(`>> ${cut.title} <<`, cx, h - barH + 5, '#ffd23f', 'center');
     }
   }
 

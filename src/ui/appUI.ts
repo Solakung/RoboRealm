@@ -52,6 +52,7 @@ export class AppUIController {
 
   private showSettings = false;
   private showPause = false;
+  private showWorldMap = false;
   private activeRadio: RadioMessage | null = null;
   private radioTimeout: number | null = null;
 
@@ -91,6 +92,7 @@ export class AppUIController {
     const show =
       this.screen === 'combat' &&
       !this.showPause &&
+      !this.showWorldMap &&
       !this.showSettings &&
       (this.save.settings.forceTouchControls || this.isTouchDevice());
     this.touchUI.setVisible(show);
@@ -105,6 +107,7 @@ export class AppUIController {
     this.selectedMission = null;
     this.cameFromOpenWorld = true;
     this.showPause = false;
+    this.showWorldMap = false;
     this.activeRadio = null;
     this.screen = 'combat';
     this.engine.startOpenWorld(this.save.loadout, this.save.openWorld);
@@ -115,6 +118,7 @@ export class AppUIController {
     audio.playUiClick(true);
     this.cameFromOpenWorld = true;
     this.showPause = false;
+    this.showWorldMap = false;
     this.activeRadio = null;
     this.screen = 'hangar';
     this.engine.enterHangarMode(this.save.loadout);
@@ -133,12 +137,12 @@ export class AppUIController {
       this.save.openWorld.defeatedBosses.push(payload.bossId);
     }
     this.persist();
-    if (this.screen === 'combat') this.renderCombatHudOverlay();
+    if (this.screen === 'combat' && !this.showWorldMap) this.renderCombatHudOverlay();
   }
 
   public handleOpenWorldStatus(status: OpenWorldHudStatus): void {
     this.openWorldStatus = status;
-    if (this.screen === 'combat' && !this.showPause && !this.showSettings) {
+    if (this.screen === 'combat' && !this.showPause && !this.showSettings && !this.showWorldMap) {
       this.renderCombatHudOverlay();
     }
   }
@@ -149,15 +153,35 @@ export class AppUIController {
     if (this.radioTimeout !== null) window.clearTimeout(this.radioTimeout);
     this.radioTimeout = window.setTimeout(() => {
       this.activeRadio = null;
-      if (this.screen === 'combat') this.renderCombatHudOverlay();
+      if (this.screen === 'combat' && !this.showWorldMap) this.renderCombatHudOverlay();
     }, (msg.duration ?? 4.8) * 1000);
-    if (this.screen === 'combat') this.renderCombatHudOverlay();
+    if (this.screen === 'combat' && !this.showWorldMap) this.renderCombatHudOverlay();
   }
 
   public togglePause(): void {
     if (this.screen !== 'combat') return;
+    if (this.showWorldMap) {
+      this.showWorldMap = false;
+      this.engine.setPaused(false);
+      this.updateTouchVisibility();
+      this.render();
+      return;
+    }
     this.showPause = !this.showPause;
     this.engine.setPaused(this.showPause);
+    this.updateTouchVisibility();
+    this.render();
+  }
+
+  public toggleWorldMap(): void {
+    if (this.screen !== 'combat' || !this.engine.isOpenWorldMode()) return;
+    audio.playUiClick(false);
+    this.showPause = false;
+    this.showWorldMap = !this.showWorldMap;
+    this.engine.setPaused(this.showWorldMap);
+    if (this.showWorldMap && document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
     this.updateTouchVisibility();
     this.render();
   }
@@ -185,6 +209,7 @@ export class AppUIController {
     this.lastResult = result;
     this.activeRadio = null;
     this.showPause = false;
+    this.showWorldMap = false;
     this.screen = 'debrief';
     this.engine.enterHangarMode(this.save.loadout);
     this.updateTouchVisibility();
@@ -209,6 +234,8 @@ export class AppUIController {
 
     if (this.showSettings) {
       this.appendSettingsModal();
+    } else if (this.showWorldMap && this.screen === 'combat') {
+      this.appendWorldMapModal();
     } else if (this.showPause && this.screen === 'combat') {
       this.appendPauseModal();
     }
@@ -767,6 +794,7 @@ export class AppUIController {
       <div class="combat-top-bar">
         ${objHtml}
         <div class="combat-quick-btns">
+          ${isOW ? `<button id="btn-map" class="px-btn small" style="border-color:var(--gold);color:var(--gold);">MAP [M]</button>` : ''}
           ${isOW && ow.nearBase ? `<button id="btn-dock" class="px-btn small primary">${t('dockHangar', l)}</button>` : ''}
           <button id="btn-cam" class="px-btn small cyan">${camLabel} [V]</button>
           <button id="btn-pause" class="px-btn small">PAUSE [ESC]</button>
@@ -776,6 +804,9 @@ export class AppUIController {
       ${!this.isTouchDevice() && !this.save.settings.forceTouchControls && this.engine.getCameraMode() !== 'cockpit' ? `<div class="pointer-banner">${t('pointerHint', l)}</div>` : ''}
     `;
 
+    this.root.querySelector('#btn-map')?.addEventListener('click', () => {
+      this.toggleWorldMap();
+    });
     this.root.querySelector('#btn-dock')?.addEventListener('click', () => {
       this.handleOpenWorldDock();
     });
@@ -850,6 +881,218 @@ export class AppUIController {
       audio.playUiClick(true);
       this.screen = 'sortie';
       this.render();
+    });
+  }
+
+  private appendWorldMapModal(): void {
+    const l = this.lang;
+    const data = this.engine.getOpenWorldMapData();
+    if (!data) return;
+
+    const waypoints: Array<{ id: string; label: string; sub: string; x: number; y: number; z: number; unlocked: boolean }> = [
+      { id: 'base', label: 'AEGIS-7 CITADEL', sub: 'BASE DECK // +AP REPAIR', x: 0, y: 74, z: 18, unlocked: true },
+      { id: 'plateau', label: 'EMERALD PLATEAU', sub: 'NW FLOATING ISLAND', x: -330, y: 98, z: -275, unlocked: true },
+      ...data.relays.map((r) => ({
+        id: r.id,
+        label: r.label,
+        sub: r.captured ? 'UPLINK ONLINE' : t('captureToUnlock', l),
+        x: r.x,
+        y: r.y + 16,
+        z: r.z,
+        unlocked: r.captured,
+      })),
+    ];
+
+    const modal = document.createElement('div');
+    modal.className = 'modal-backdrop';
+    modal.innerHTML = `
+      <div class="px-panel modal-card" style="width:min(680px,95vw);max-height:90vh;overflow-y:auto;">
+        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid var(--border-dim);padding-bottom:8px;">
+          <div>
+            <div style="font-size:10px;color:var(--cyan);letter-spacing:0.12em;">OPEN SECTOR // ${data.zoneName}</div>
+            <h2 style="color:var(--gold);font-size:16px;margin-top:2px;">${t('tacticalMap', l)}</h2>
+          </div>
+          <button id="map-close" class="px-btn small">X [M]</button>
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;align-items:start;">
+          <div style="display:flex;flex-direction:column;align-items:center;gap:8px;">
+            <canvas id="tactical-map-canvas" width="180" height="180" style="width:100%;max-width:290px;aspect-ratio:1;image-rendering:pixelated;border:3px solid var(--cyan);background:#08121f;cursor:crosshair;"></canvas>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center;font-size:10px;color:var(--text-muted);">
+              <span><strong style="color:#fff;">▲</strong> YOU</span>
+              <span><strong style="color:#3ef0d0;">■</strong> BASE/RELAY</span>
+              <span><strong style="color:#ffd23f;">◆</strong> CRATE</span>
+              <span><strong style="color:#ff3b4e;">●</strong> BOSS/ENEMY</span>
+              <span><strong style="color:#8af7ff;">○</strong> GATE</span>
+              <span><strong style="color:#ff4cf0;">◆</strong> PIN</span>
+            </div>
+            <div style="font-size:10px;color:var(--cyan);">
+              ${l === 'th' ? 'คลิกบนแผนที่เพื่อปักหมุด PIN นำทาง' : 'Click map to set PIN'}
+            </div>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <div style="font-size:11px;color:var(--cyan);font-weight:700;letter-spacing:0.08em;">${t('fastTravel', l)}</div>
+            ${waypoints
+              .map(
+                (w) => `
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 9px;background:#0d1522;border:2px solid ${w.unlocked ? 'var(--cyan)' : 'var(--border-dim)'};">
+                <div>
+                  <div style="font-size:12px;font-weight:700;color:${w.unlocked ? '#fff' : '#6c7c8c'};">${w.label}</div>
+                  <div style="font-size:10px;color:${w.unlocked ? 'var(--cyan)' : '#526273'};">${w.sub}</div>
+                </div>
+                <button class="px-btn small ${w.unlocked ? 'cyan' : ''}" data-warp="${w.id}" ${w.unlocked ? '' : 'disabled style="opacity:0.4;cursor:not-allowed;"'}>${t('warpNow', l)}</button>
+              </div>
+            `
+              )
+              .join('')}
+          </div>
+        </div>
+      </div>
+    `;
+    this.root.appendChild(modal);
+
+    // Draw 100% Crisp Pixel-Art 5-Biome Topographical Tactical Map onto 180x180 canvas!
+    const canvas = modal.querySelector('#tactical-map-canvas') as HTMLCanvasElement | null;
+    if (canvas) {
+      const ctx = canvas.getContext('2d');
+      const S = 180;
+      const R = data.worldRadius;
+      const toPx = (val: number) => Math.round(((val + R) / (R * 2)) * (S - 16) + 8);
+      if (ctx) {
+        ctx.imageSmoothingEnabled = false;
+
+        // Deep Cloud Sea backdrop + tactical pixel grid
+        ctx.fillStyle = '#091524';
+        ctx.fillRect(0, 0, S, S);
+        ctx.fillStyle = 'rgba(62, 240, 208, 0.12)';
+        for (let g = 18; g < S; g += 18) {
+          ctx.fillRect(g, 0, 1, S);
+          ctx.fillRect(0, g, S, 1);
+        }
+
+        // 5 Sculpted Floating Island Continents (pixel circles)
+        const islands = [
+          { x: 0, z: 0, r: 155, col: '#2b475e', rim: '#3ef0d0', label: 'AEGIS-7' },
+          { x: -380, z: -330, r: 220, col: '#2f6b47', rim: '#69c47f', label: 'EMERALD' },
+          { x: 400, z: -340, r: 225, col: '#7a3f28', rim: '#d97a4a', label: 'CANYON' },
+          { x: -390, z: 340, r: 215, col: '#313d63', rim: '#7b93e6', label: 'TEMPEST' },
+          { x: 410, z: 350, r: 220, col: '#4a5568', rim: '#cbd5e1', label: 'ORBITAL' },
+        ];
+        for (const isl of islands) {
+          const cx = toPx(isl.x);
+          const cz = toPx(isl.z);
+          const pr = Math.max(8, Math.round((isl.r / (R * 2)) * (S - 16)));
+          ctx.fillStyle = isl.rim;
+          ctx.fillRect(cx - pr, cz - pr + 2, pr * 2, pr * 2 - 4);
+          ctx.fillRect(cx - pr + 2, cz - pr, pr * 2 - 4, pr * 2);
+          ctx.fillStyle = isl.col;
+          ctx.fillRect(cx - pr + 2, cz - pr + 2, pr * 2 - 4, pr * 2 - 4);
+          ctx.fillStyle = '#dfe6ee';
+          ctx.font = 'bold 7px monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(isl.label, cx, cz + pr + 7);
+        }
+
+        // Boost Gates
+        ctx.fillStyle = '#8af7ff';
+        for (const g of data.boostGates) {
+          const gx = toPx(g.x);
+          const gz = toPx(g.z);
+          ctx.fillRect(gx - 2, gz - 2, 5, 1);
+          ctx.fillRect(gx - 2, gz + 2, 5, 1);
+          ctx.fillRect(gx - 2, gz - 1, 1, 3);
+          ctx.fillRect(gx + 2, gz - 1, 1, 3);
+        }
+
+        // Uncollected Salvage Crates
+        ctx.fillStyle = '#ffd23f';
+        for (const c of data.crates) {
+          if (c.collected) continue;
+          const cx = toPx(c.x);
+          const cz = toPx(c.z);
+          ctx.fillRect(cx - 1, cz - 1, 3, 3);
+        }
+
+        // Sector Relays
+        for (const r of data.relays) {
+          const rx = toPx(r.x);
+          const rz = toPx(r.z);
+          ctx.fillStyle = r.captured ? '#3ef0d0' : '#ff9d2e';
+          ctx.fillRect(rx - 2, rz - 2, 5, 5);
+          ctx.fillStyle = '#091524';
+          ctx.fillRect(rx - 1, rz - 1, 3, 3);
+          ctx.fillStyle = r.captured ? '#3ef0d0' : '#ff9d2e';
+          ctx.fillRect(rx, rz, 1, 1);
+        }
+
+        // Active Enemies & World Bosses
+        for (const e of data.enemies) {
+          const ex = toPx(e.x);
+          const ez = toPx(e.z);
+          ctx.fillStyle = e.isBoss ? '#ff2442' : '#ff6b6b';
+          const sz = e.isBoss ? 5 : 2;
+          ctx.fillRect(ex - Math.floor(sz / 2), ez - Math.floor(sz / 2), sz, sz);
+          if (e.isBoss) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(ex, ez, 1, 1);
+          }
+        }
+
+        // Custom Waypoint Pin (magenta/gold pixel diamond)
+        if (data.customWaypoint) {
+          const wx = toPx(data.customWaypoint.x);
+          const wz = toPx(data.customWaypoint.z);
+          ctx.fillStyle = '#ff4cf0';
+          ctx.fillRect(wx, wz - 3, 1, 7);
+          ctx.fillRect(wx - 3, wz, 7, 1);
+          ctx.fillRect(wx - 2, wz - 1, 5, 3);
+          ctx.fillRect(wx - 1, wz - 2, 3, 5);
+          ctx.fillStyle = '#ffd23f';
+          ctx.fillRect(wx - 1, wz - 1, 3, 3);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(wx, wz, 1, 1);
+        }
+
+        // Player Mecha Position + Facing Arrow
+        const px = toPx(data.player.x);
+        const pz = toPx(data.player.z);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(px - 2, pz - 2, 5, 5);
+        ctx.fillStyle = '#3ef0d0';
+        ctx.fillRect(px - 1, pz - 1, 3, 3);
+        const fx = Math.round(px - Math.sin(data.player.yaw) * 6);
+        const fz = Math.round(pz - Math.cos(data.player.yaw) * 6);
+        ctx.fillStyle = '#ffd23f';
+        ctx.fillRect(fx - 1, fz - 1, 2, 2);
+      }
+
+      canvas.addEventListener('click', (ev) => {
+        const rect = canvas.getBoundingClientRect();
+        const cx = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * S;
+        const cy = ((ev.clientY - rect.top) / Math.max(1, rect.height)) * S;
+        const wx = ((cx - 8) / (S - 16)) * (R * 2) - R;
+        const wz = ((cy - 8) / (S - 16)) * (R * 2) - R;
+        const clampedX = Math.max(-R * 0.92, Math.min(R * 0.92, wx));
+        const clampedZ = Math.max(-R * 0.92, Math.min(R * 0.92, wz));
+        this.engine.setCustomWaypoint(clampedX, clampedZ);
+        modal.remove();
+        this.appendWorldMapModal();
+      });
+    }
+
+    modal.querySelector('#map-close')?.addEventListener('click', () => this.toggleWorldMap());
+    modal.querySelectorAll('[data-warp]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const id = (el as HTMLElement).dataset.warp;
+        const wp = waypoints.find((w) => w.id === id);
+        if (!wp || !wp.unlocked) return;
+        this.showWorldMap = false;
+        this.engine.setPaused(false);
+        this.engine.teleportTo(wp.x, wp.y, wp.z, wp.label);
+        this.updateTouchVisibility();
+        this.render();
+      });
     });
   }
 

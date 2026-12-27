@@ -17,6 +17,8 @@ export interface InputState {
   lockSwitchDir: number; // -1 left, 0 none, 1 right
   pausePressed: boolean;
   dockPressed: boolean;
+  mapTogglePressed: boolean;
+  modeSwitchPressed: boolean;
 }
 
 /**
@@ -29,7 +31,7 @@ export class InputManager {
   private mouseFire = false;
   private mouseMissile = false;
   private prevMissile = false;
-  private prevPadLock = false;
+  private prevPadButtons: Record<number, boolean> = {};
   private touchMissile = false;
   private touchFire = false;
   private touchBoost = false;
@@ -50,6 +52,8 @@ export class InputManager {
   private pendingLockSwitch = 0;
   private pendingPause = false;
   private pendingDock = false;
+  private pendingMapToggle = false;
+  private pendingModeSwitch = false;
 
   private targetCanvas: HTMLElement;
   private active = false;
@@ -161,6 +165,8 @@ export class InputManager {
       | 'lockSwitchRight'
       | 'pause'
       | 'dock'
+      | 'map'
+      | 'modeSwitch'
   ): void {
     if (action === 'quickBoost') this.pendingQuickBoost = true;
     else if (action === 'melee') this.pendingMelee = true;
@@ -171,6 +177,8 @@ export class InputManager {
     else if (action === 'lockSwitchRight') this.pendingLockSwitch = 1;
     else if (action === 'pause') this.pendingPause = true;
     else if (action === 'dock') this.pendingDock = true;
+    else if (action === 'map') this.pendingMapToggle = true;
+    else if (action === 'modeSwitch') this.pendingModeSwitch = true;
   }
 
   private bindEvents(): void {
@@ -187,6 +195,8 @@ export class InputManager {
         if (e.code === 'KeyV') this.pendingCamToggle = true;
         if (e.code === 'KeyT' || e.code === 'Tab') this.pendingLockToggle = true;
         if (e.code === 'KeyH') this.pendingDock = true;
+        if (e.code === 'KeyM') this.pendingMapToggle = true;
+        if (e.code === 'KeyX') this.pendingModeSwitch = true;
       }
       this.keys.add(e.code);
       if (['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
@@ -264,7 +274,7 @@ export class InputManager {
     if (this.keys.has('ArrowUp')) this.pendingLookY -= arrowSpeed;
     if (this.keys.has('ArrowDown')) this.pendingLookY += arrowSpeed;
 
-    // Gamepad support (Xbox / PlayStation / Generic)
+    // Full Gamepad support (Xbox / PlayStation / Generic)
     let padFire = false;
     let padMissile = false;
     let padBoost = false;
@@ -272,20 +282,29 @@ export class InputManager {
     const gp = pads[0];
     if (gp) {
       const dz = (v: number) => (Math.abs(v) > 0.16 ? v : 0);
+      const edge = (idx: number): boolean => {
+        const now = Boolean(gp.buttons[idx]?.pressed);
+        const fired = now && !this.prevPadButtons[idx];
+        this.prevPadButtons[idx] = now;
+        return fired;
+      };
       moveX += dz(gp.axes[0] ?? 0);
       moveZ -= dz(gp.axes[1] ?? 0);
       this.pendingLookX += dz(gp.axes[2] ?? 0) * 650 * dt;
       this.pendingLookY += dz(gp.axes[3] ?? 0) * 520 * dt;
-      if (gp.buttons[7]?.pressed) padFire = true;     // RT
-      if (gp.buttons[5]?.pressed) padMissile = true;  // RB
-      if (gp.buttons[6]?.pressed) padBoost = true;    // LT
-      if (gp.buttons[0]?.pressed) moveY += 1;         // A
-      if (gp.buttons[1]?.pressed) moveY -= 1;         // B
-      const padLockNow = Boolean(gp.buttons[11]?.pressed); // R3
-      if (padLockNow && !this.prevPadLock) {
-        this.pendingLockToggle = true;
-      }
-      this.prevPadLock = padLockNow;
+      if (gp.buttons[7]?.pressed) padFire = true;     // RT / R2
+      if (gp.buttons[5]?.pressed) padMissile = true;  // RB / R1
+      if (gp.buttons[6]?.pressed) padBoost = true;    // LT / L2
+      if (gp.buttons[0]?.pressed) moveY += 1;         // A / Cross (Jump / Climb)
+      if (gp.buttons[1]?.pressed) moveY -= 1;         // B / Circle (Dive / Descend)
+      if (edge(2)) this.pendingMelee = true;          // X / Square (Melee Combo)
+      if (edge(3)) this.pendingCamToggle = true;      // Y / Triangle (Cockpit / TPS)
+      if (edge(4)) this.pendingQuickBoost = true;     // LB / L1 (Quick-Boost / Overclock Dodge)
+      if (edge(8)) this.pendingMapToggle = true;      // View / Share (World Map)
+      if (edge(9)) this.pendingPause = true;          // Menu / Options (Pause)
+      if (edge(10)) this.pendingOverdrive = true;     // L3 (Overdrive Ultimate!)
+      if (edge(11)) this.pendingLockToggle = true;    // R3 (Hard-Lock)
+      if (edge(12)) this.pendingModeSwitch = true;    // D-Pad Up (Combat Stance Switch)
     }
 
     const missileNow = this.mouseMissile || this.touchMissile || this.keys.has('KeyE') || padMissile;
@@ -317,6 +336,8 @@ export class InputManager {
       lockSwitchDir: this.pendingLockSwitch,
       pausePressed: this.pendingPause,
       dockPressed: this.pendingDock,
+      mapTogglePressed: this.pendingMapToggle,
+      modeSwitchPressed: this.pendingModeSwitch,
     };
 
     this.pendingQuickBoost = false;
@@ -327,6 +348,8 @@ export class InputManager {
     this.pendingLockSwitch = 0;
     this.pendingPause = false;
     this.pendingDock = false;
+    this.pendingMapToggle = false;
+    this.pendingModeSwitch = false;
 
     return state;
   }

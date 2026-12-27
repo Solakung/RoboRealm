@@ -59,16 +59,16 @@ const DICT: Record<string, BilingualText> = {
   bgmVol: { th: 'เสียงดนตรี BGM', en: 'BGM VOLUME' },
   sfxVol: { th: 'เสียงเอฟเฟกต์ SFX', en: 'SFX VOLUME' },
   controlsHelp: {
-    th: 'PC: WASD เดิน/บิน | Space ไอพ่นขึ้น | Shift บูส (ปล่อยเพื่อร่วงลง) | C แดช | คลิกซ้าย ปืน | คลิกขวา/E มิสไซล์ | Q/F ดาบ/หอก/หมุดกระแทก | R ยิงบีม Overdrive | V ห้องนักบิน',
-    en: 'PC: WASD Move | Space Jump-Jets | Shift Boost (release to drop) | C Dash | LMB Gun | RMB/E Missiles | Q/F Blade/Bunker | R Overdrive Beam | V Cockpit',
+    th: 'PC: WASD เดิน/บิน | Space โดด/ไต่ระดับ | Shift สเก็ตพื้น/บูส (ปล่อยเพื่อร่วง) | C แดช/หลบสโลว์โมชัน | X สลับโหมด ATK/SPD/DEF | คลิกซ้าย ปืน | คลิกขวา/E มิสไซล์ | Q/F คอมโบดาบ/ปัดกระสุน (Parry) | R ท่าไม้ตาย Cutscene | M แผนที่โลกเปิด & วาร์ป | V ห้องนักบิน',
+    en: 'PC: WASD Move | Space Jump/Climb | Shift Ground-Skate/Boost | C Dash/Overclock Dodge | X Stance Mode (ATK/SPD/DEF) | LMB Gun | RMB/E Missiles | Q/F 3-Hit Blade & Parry | R Ultimate Cutscene | M Map & Fast Travel | V Cockpit',
   },
   mobileHelp: {
-    th: 'มือถือ: จอยซ้ายเดิน/บิน | UP/BOOST พุ่งบิน (ปล่อยเพื่อร่วง) | FIRE ปืน | MISSILE ค้างล็อกเป้า | BLADE ประชิด | OVR ยิงบีมพิเศษ | CAM ห้องนักบิน',
-    en: 'MOBILE: Left stick moves | UP/BOOST fly (release to drop) | FIRE Gun | Hold MISSILE | BLADE Melee | OVR Beam | CAM Cockpit',
+    th: 'มือถือ: จอยซ้ายเดิน/บิน | UP/BOOST พุ่งบิน (ปล่อยเพื่อร่วง) | FIRE ปืน | MISSILE ค้างล็อกเป้า | BLADE คอมโบ 3 ฮิต | OVR ท่าไม้ตาย Cutscene | MAP แผนที่วาร์ป | CAM ห้องนักบิน',
+    en: 'MOBILE: Left stick moves | UP/BOOST fly | FIRE Gun | Hold MISSILE | BLADE 3-Hit Combo | OVR Ultimate Cutscene | MAP Fast Travel | CAM Cockpit',
   },
   pointerHint: {
-    th: 'คลิกที่หน้าจอเพื่อล็อกเมาส์ หรือกด ESC เพื่อหยุดเกม',
-    en: 'CLICK VIEWPORT FOR MOUSE AIM • ESC TO PAUSE',
+    th: 'คลิกหน้าจอเพื่อเล็งเมาส์ • R ท่าไม้ตาย • M แผนที่โลกเปิด • ESC หยุดเกม',
+    en: 'CLICK FOR MOUSE AIM • R ULTIMATE • M WORLD MAP • ESC PAUSE',
   },
   head: { th: 'ส่วนหัว', en: 'HEAD' },
   core: { th: 'ลำตัว', en: 'CORE' },
@@ -92,14 +92,18 @@ const DICT: Record<string, BilingualText> = {
   resetSave: { th: 'รีเซ็ตเซฟเกม', en: 'RESET SAVE DATA' },
   cameraTps: { th: 'มุมมองหลังหุ่น', en: 'TPS VIEW' },
   cameraCockpit: { th: 'มุมมองห้องนักบิน', en: 'COCKPIT VIEW' },
-  openWorld: { th: 'โลกเปิด (OPEN SECTOR)', en: 'OPEN WORLD SECTOR' },
+  openWorld: { th: 'โลกเปิด 3D (OPEN WORLD)', en: '3D PIXEL OPEN WORLD' },
   openWorldDesc: {
-    th: 'บินสำรวจทะเลเมฆขนาดใหญ่ ยึดเสาเรดาร์ เก็บกล่องชิ้นส่วน ล่าบอสข้ามโซน และจอดซ่อม/แต่งหุ่นที่ยานแม่ Aegis-7 ได้ตลอดเวลา',
-    en: 'Freely roam the vast Cloud Sea, capture Sector Relays, loot Salvage Crates, hunt Roaming Bosses, and dock at Aegis-7 anytime.',
+    th: 'สำรวจเกาะลอยฟ้า 5 ไบโอม เดิน/สเก็ตบนภูเขา บินผ่านประตูความเร็วเหนือเสียง เปิดแผนที่ [M] วาร์ปข้ามโซน ล่าบอส และปล่อยท่าไม้ตายคัทซีน [R]!',
+    en: 'Explore 5 floating-island biomes, walk/skate across terrain, fly through Mach Boost Gates, Fast Travel via Map [M], hunt bosses, and unleash Ultimate Cutscenes [R]!',
   },
   dockHangar: { th: 'เทียบท่าแต่งหุ่น [H]', en: 'DOCK HANGAR [H]' },
-  returnOpenWorld: { th: 'บินออกสู่โลกเปิด', en: 'LAUNCH TO OPEN SECTOR' },
+  returnOpenWorld: { th: 'บินออกสู่โลกเปิด', en: 'LAUNCH TO OPEN WORLD' },
   repairingAtBase: { th: 'กำลังซ่อมแซมที่ฐานยานแม่ AEGIS-7 (+AP)', en: 'AEGIS-7 REPAIR FIELD ACTIVE (+AP)' },
+  tacticalMap: { th: 'แผนที่ยุทธการโลกเปิด', en: 'TACTICAL WORLD MAP' },
+  fastTravel: { th: 'วาร์ปข้ามโซน (FAST TRAVEL)', en: 'FAST TRAVEL WAYPOINTS' },
+  warpNow: { th: 'วาร์ปเลย', en: 'WARP' },
+  captureToUnlock: { th: 'ยึดเสาเพื่อปลดวาร์ป', en: 'CAPTURE RELAY' },
 };
 
 export function t(key: string, lang: Language): string {

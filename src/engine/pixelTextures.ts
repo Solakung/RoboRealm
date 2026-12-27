@@ -249,6 +249,109 @@ export function createStructureTexture(accentHex = '#ff9d2e'): THREE.CanvasTextu
 }
 
 /**
+ * Generates crisp 32x32 tiling pixel-art terrain textures for sculpted 3D Open World landscapes.
+ */
+export function createTerrainPixelTexture(
+  biome: 'grass' | 'canyon' | 'storm' | 'plaza' | 'cliff',
+  repeat = 16
+): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(32, 32);
+
+  if (biome === 'grass') {
+    ctx.fillStyle = '#3f6e49';
+    ctx.fillRect(0, 0, 32, 32);
+    for (let y = 0; y < 32; y++) {
+      for (let x = 0; x < 32; x++) {
+        const h = (x * 37 + y * 17 + x * y) % 19;
+        if (h < 4) {
+          ctx.fillStyle = '#538a56';
+          ctx.fillRect(x, y, 1, 1);
+        } else if (h === 5) {
+          ctx.fillStyle = '#70ab63';
+          ctx.fillRect(x, y, 2, 1);
+        } else if (h === 12) {
+          ctx.fillStyle = '#2d5239';
+          ctx.fillRect(x, y, 1, 2);
+        } else if (h === 18 && (x + y) % 3 === 0) {
+          // Tiny wildflower/moss highlight pixel
+          ctx.fillStyle = '#d4c66a';
+          ctx.fillRect(x, y, 1, 1);
+        }
+      }
+    }
+  } else if (biome === 'canyon') {
+    ctx.fillStyle = '#8c5338';
+    ctx.fillRect(0, 0, 32, 32);
+    // Terraced pixel sediment strata
+    for (let y = 0; y < 32; y++) {
+      ctx.fillStyle = y % 6 === 0 ? '#693927' : y % 6 === 1 ? '#b06d46' : '#8c5338';
+      ctx.fillRect(0, y, 32, 1);
+      for (let x = 0; x < 32; x++) {
+        const h = (x * 23 + y * 41) % 17;
+        if (h < 3) {
+          ctx.fillStyle = '#c98859';
+          ctx.fillRect(x, y, 2, 1);
+        } else if (h === 9) {
+          ctx.fillStyle = '#522c1f';
+          ctx.fillRect(x, y, 2, 1);
+        }
+      }
+    }
+  } else if (biome === 'storm') {
+    ctx.fillStyle = '#263747';
+    ctx.fillRect(0, 0, 32, 32);
+    for (let y = 0; y < 32; y++) {
+      for (let x = 0; x < 32; x++) {
+        const h = (x * 29 + y * 13) % 23;
+        if (h < 4) {
+          ctx.fillStyle = '#384f63';
+          ctx.fillRect(x, y, 2, 1);
+        } else if (h === 11) {
+          ctx.fillStyle = '#182430';
+          ctx.fillRect(x, y, 2, 2);
+        } else if (h === 22 && x % 4 === 0) {
+          // Subtle glowing storm-ore mineral pixel
+          ctx.fillStyle = '#3ef0d0';
+          ctx.fillRect(x, y, 1, 1);
+        }
+      }
+    }
+  } else if (biome === 'plaza') {
+    ctx.fillStyle = '#33404f';
+    ctx.fillRect(0, 0, 32, 32);
+    // Clean geometric industrial tile seams
+    ctx.fillStyle = '#1f2933';
+    for (let i = 0; i < 32; i += 8) {
+      ctx.fillRect(0, i, 32, 1);
+      ctx.fillRect(i, 0, 1, 32);
+    }
+    ctx.fillStyle = '#47596e';
+    for (let y = 1; y < 32; y += 8) {
+      for (let x = 1; x < 32; x += 8) {
+        ctx.fillRect(x, y, 6, 1);
+        ctx.fillRect(x, y, 1, 6);
+      }
+    }
+    ctx.fillStyle = '#ff9d2e';
+    ctx.fillRect(14, 14, 4, 4);
+  } else {
+    // cliff basalt rock
+    ctx.fillStyle = '#3d4752';
+    ctx.fillRect(0, 0, 32, 32);
+    for (let y = 0; y < 32; y += 4) {
+      ctx.fillStyle = y % 8 === 0 ? '#2b333d' : '#4f5d6b';
+      ctx.fillRect(0, y, 32, 1);
+    }
+    for (let i = 0; i < 40; i++) {
+      ctx.fillStyle = i % 2 === 0 ? '#5c6b7a' : '#232a33';
+      ctx.fillRect((i * 19) % 30, (i * 11) % 30, 3, 2);
+    }
+  }
+
+  return toPixelTexture(c, repeat, repeat);
+}
+
+/**
  * Generates a dithered 64x128 vertical sky dome pixel texture with pixel sun/moon and clouds.
  */
 export function createSkyDomeTexture(theme: SkyTheme): THREE.CanvasTexture {

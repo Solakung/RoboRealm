@@ -18,6 +18,7 @@ const engine = new RoboRealmEngine(gameCanvas, hudCanvas, save.loadout, {
   onCombatEnd: (res) => uiController?.handleCombatEnd(res),
   onPauseToggle: () => uiController?.togglePause(),
   onOpenWorldDock: () => uiController?.handleOpenWorldDock(),
+  onMapToggle: () => uiController?.toggleWorldMap(),
   onOpenWorldReward: (payload) => uiController?.handleOpenWorldReward(payload),
   onOpenWorldStatusChange: (status) => uiController?.handleOpenWorldStatus(status),
 });
