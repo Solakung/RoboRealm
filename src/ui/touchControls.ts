@@ -38,6 +38,8 @@ export class TouchControlsUI {
       </div>
 
       <div class="touch-top-utils">
+        <button id="tbtn-ab" class="touch-px-btn util-btn">AB</button>
+        <button id="tbtn-tag" class="touch-px-btn util-btn">TAG</button>
         <button id="tbtn-mode" class="touch-px-btn util-btn">MODE</button>
         <button id="tbtn-auto" class="touch-px-btn util-btn">AUTO</button>
         <button id="tbtn-cam" class="touch-px-btn util-btn">CAM</button>
@@ -434,7 +436,7 @@ export class TouchControlsUI {
     boostEl.addEventListener('mouseleave', boostMouseUp);
 
     // Tap action buttons
-    const bindTap = (id: string, action: 'melee' | 'overdrive' | 'camera' | 'lockToggle' | 'modeSwitch') => {
+    const bindTap = (id: string, action: 'melee' | 'overdrive' | 'camera' | 'lockToggle' | 'modeSwitch' | 'assaultBoost' | 'squadCycle') => {
       const el = this.container.querySelector(`#${id}`) as HTMLElement;
       const trigger = (e: Event) => {
         e.preventDefault();
@@ -446,6 +448,8 @@ export class TouchControlsUI {
       el.addEventListener('mousedown', trigger);
     };
 
+    bindTap('tbtn-ab', 'assaultBoost');
+    bindTap('tbtn-tag', 'squadCycle');
     bindTap('tbtn-mode', 'modeSwitch');
     bindTap('tbtn-blade', 'melee');
     bindTap('tbtn-over', 'overdrive');

@@ -35,6 +35,10 @@ export interface PixelWorld {
   worldRadius: number;
   /** Returns exact terrain height at (x, z) or null if over open cloud sea */
   getTerrainHeight: (x: number, z: number) => number | null;
+  /** Returns normalized surface normal vector at (x, z) for AAA slope-aligned mech footing */
+  getTerrainNormal: (x: number, z: number) => THREE.Vector3;
+  /** Returns normalized Open World time-of-day (0..1: day -> dusk -> night) */
+  getTimeOfDay?: () => number;
   /** Temporarily darkens sky & fog during Genshin/WuWa Ultimate Cutscene! */
   setCinematicEclipse: (amount: number, tintHex?: string) => void;
   update: (dt: number, playerPos: THREE.Vector3) => void;
@@ -99,6 +103,17 @@ function sampleOpenWorldTerrain(x: number, z: number): number | null {
 
   if (maxH < 4) return null;
   return maxH;
+}
+
+function sampleOpenWorldTerrainNormal(x: number, z: number): THREE.Vector3 {
+  const step = 2.5;
+  const hc = sampleOpenWorldTerrain(x, z);
+  if (hc === null) return new THREE.Vector3(0, 1, 0);
+  const hL = sampleOpenWorldTerrain(x - step, z) ?? hc;
+  const hR = sampleOpenWorldTerrain(x + step, z) ?? hc;
+  const hD = sampleOpenWorldTerrain(x, z - step) ?? hc;
+  const hU = sampleOpenWorldTerrain(x, z + step) ?? hc;
+  return new THREE.Vector3(hL - hR, step * 2.0, hD - hU).normalize();
 }
 
 function buildVoxelTree(x: number, y: number, z: number, scale = 1, tint = 0x3b7a4a): THREE.Group {
@@ -348,6 +363,7 @@ export function buildPixelWorld(scene: THREE.Scene, theme: SkyTheme, isArena = f
     boostGates,
     worldRadius: isArena ? 235 : 410,
     getTerrainHeight: () => null,
+    getTerrainNormal: () => new THREE.Vector3(0, 1, 0),
     setCinematicEclipse,
     update,
   };
@@ -626,11 +642,62 @@ export function buildOpenWorld(scene: THREE.Scene): PixelWorld {
     });
   }
 
-  // Dynamic Biome Atmosphere + Cinematic Eclipse Support
+  // Pixel Starfield (fades in smoothly during dusk/night!)
+  const starCount = 140;
+  const starPos = new Float32Array(starCount * 3);
+  for (let i = 0; i < starCount; i++) {
+    const theta = Math.random() * Math.PI * 2;
+    const phi = Math.random() * Math.PI * 0.42;
+    const r = 1180;
+    starPos[i * 3] = Math.sin(phi) * Math.cos(theta) * r;
+    starPos[i * 3 + 1] = Math.cos(phi) * r;
+    starPos[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * r;
+  }
+  const starGeo = new THREE.BufferGeometry();
+  starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+  const starMat = new THREE.PointsMaterial({
+    color: 0xe6f4ff,
+    size: 2.2,
+    sizeAttenuation: false,
+    transparent: true,
+    opacity: 0,
+    fog: false,
+  });
+  const starField = new THREE.Points(starGeo, starMat);
+  group.add(starField);
+
+  // Tempest Archipelago Pixel Rain (only visible inside storm zone x<-60 && z>60!)
+  const rainCount = 120;
+  const rainOffsets = new Float32Array(rainCount * 3);
+  for (let i = 0; i < rainCount; i++) {
+    rainOffsets[i * 3] = (Math.random() - 0.5) * 140;
+    rainOffsets[i * 3 + 1] = (Math.random() - 0.5) * 90;
+    rainOffsets[i * 3 + 2] = (Math.random() - 0.5) * 140;
+  }
+  const rainGeo = new THREE.BufferGeometry();
+  rainGeo.setAttribute('position', new THREE.BufferAttribute(rainOffsets, 3));
+  const rainMat = new THREE.PointsMaterial({
+    color: 0xaef4ff,
+    size: 2.0,
+    sizeAttenuation: false,
+    transparent: true,
+    opacity: 0.72,
+    fog: false,
+  });
+  const rainPoints = new THREE.Points(rainGeo, rainMat);
+  rainPoints.visible = false;
+  group.add(rainPoints);
+
+  // Dynamic Biome Atmosphere + Day/Sunset/Night Cycle + Cinematic Eclipse Support
   let eclipseAmount = 0;
   const eclipseColor = new THREE.Color(0x090e1c);
   const desiredFog = new THREE.Color(0x8fa1ad);
   const desiredSun = new THREE.Color(0xffd28f);
+  const duskTint = new THREE.Color(0xe07b55);
+  const nightTint = new THREE.Color(0x16243b);
+  let timeOfDay = 0.18; // Start in crisp bright morning daylight!
+  let lightningTimer = 5.5;
+  let lightningFlash = 0;
 
   const setCinematicEclipse = (amount: number, tintHex?: string) => {
     eclipseAmount = Math.max(0, Math.min(1, amount));
@@ -641,7 +708,9 @@ export function buildOpenWorld(scene: THREE.Scene): PixelWorld {
   let simTime = 0;
   const update = (dt: number, playerPos: THREE.Vector3) => {
     simTime += dt;
+    timeOfDay = (timeOfDay + dt / 180) % 1; // 3-minute full Day -> Sunset -> Night cycle!
     skyDome.position.copy(playerPos);
+    starField.position.copy(playerPos);
     cloudTex.offset.x += dt * 0.014;
     cloudTex.offset.y += dt * 0.007;
     cloudHighTex.offset.x -= dt * 0.009;
@@ -663,6 +732,27 @@ export function buildOpenWorld(scene: THREE.Scene): PixelWorld {
       st.mesh.lookAt(nextX, st.y, nextZ);
     }
 
+    // Tempest Archipelago Pixel Rain & occasional lightning flash!
+    const inTempest = playerPos.x < -60 && playerPos.z > 60;
+    rainPoints.visible = inTempest;
+    if (inTempest) {
+      rainPoints.position.copy(playerPos);
+      const rAttr = rainGeo.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < rainCount; i++) {
+        let ry = rAttr.getY(i) - dt * 125;
+        if (ry < -45) ry += 90;
+        rAttr.setY(i, ry);
+      }
+      rAttr.needsUpdate = true;
+
+      lightningTimer -= dt;
+      if (lightningTimer <= 0) {
+        lightningTimer = 4.5 + Math.random() * 6;
+        lightningFlash = 1.0;
+      }
+    }
+    lightningFlash = Math.max(0, lightningFlash - dt * 5.2);
+
     // Dynamic Biome Atmosphere Shifting (smooth fog & sun blend!)
     const baseDist = Math.hypot(playerPos.x, playerPos.z);
     if (baseDist < 170) {
@@ -682,14 +772,36 @@ export function buildOpenWorld(scene: THREE.Scene): PixelWorld {
       desiredSun.setHex(0x9ec8ff);
     }
 
+    // Apply Day / Sunset (0.45..0.65) / Night (0.65..1.0) cycle modulation!
+    let duskAmt = 0;
+    let nightAmt = 0;
+    if (timeOfDay >= 0.45 && timeOfDay < 0.65) {
+      duskAmt = Math.sin(((timeOfDay - 0.45) / 0.2) * Math.PI);
+      nightAmt = Math.max(0, (timeOfDay - 0.55) / 0.1) * 0.65;
+    } else if (timeOfDay >= 0.65) {
+      nightAmt = timeOfDay > 0.9 ? ((1 - timeOfDay) / 0.1) * 0.85 : 0.85;
+    }
+
+    desiredFog.lerp(duskTint, duskAmt * 0.55).lerp(nightTint, nightAmt * 0.78);
+    desiredSun.lerp(duskTint, duskAmt * 0.4).lerp(new THREE.Color(0x6b92d6), nightAmt * 0.7);
+    starMat.opacity = Math.max(0, Math.min(0.95, (nightAmt - 0.15) * 1.15 + eclipseAmount * 0.7));
+
     curFogColor.lerp(desiredFog, Math.min(1, dt * 1.6));
     dir.color.lerp(desiredSun, Math.min(1, dt * 1.6));
 
     const finalFog = curFogColor.clone().lerp(eclipseColor, eclipseAmount * 0.9);
+    if (lightningFlash > 0.1) {
+      finalFog.lerp(new THREE.Color(0xdcf6ff), lightningFlash * 0.35);
+    }
     fog.color.copy(finalFog);
     (scene.background as THREE.Color).copy(finalFog);
-    skyDomeMat.color.setHex(0xffffff).lerp(new THREE.Color(0x161f33), eclipseAmount * 0.85);
-    dir.intensity = 1.4 * (1 - eclipseAmount * 0.55);
+    const skyTint = new THREE.Color(0xffffff)
+      .lerp(new THREE.Color(0xffb584), duskAmt * 0.35)
+      .lerp(new THREE.Color(0x1b2b4a), nightAmt * 0.78)
+      .lerp(new THREE.Color(0x161f33), eclipseAmount * 0.85);
+    skyDomeMat.color.copy(skyTint);
+    hemi.intensity = (1.0 - nightAmt * 0.38) * (1 - eclipseAmount * 0.45);
+    dir.intensity = (1.4 - nightAmt * 0.45 + lightningFlash * 2.1) * (1 - eclipseAmount * 0.55);
   };
 
   return {
@@ -702,6 +814,8 @@ export function buildOpenWorld(scene: THREE.Scene): PixelWorld {
     boostGates,
     worldRadius: 880,
     getTerrainHeight: sampleOpenWorldTerrain,
+    getTerrainNormal: sampleOpenWorldTerrainNormal,
+    getTimeOfDay: () => timeOfDay,
     setCinematicEclipse,
     update,
   };

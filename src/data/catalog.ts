@@ -475,6 +475,10 @@ export const PAINT_PRESETS: Array<{ name: string; colors: MechColors }> = [
     name: 'EMERALD SPEC',
     colors: { primary: '#396b59', secondary: '#a8d5ba', frame: '#1c2623', energy: '#ff6b35' },
   },
+  {
+    name: 'GOLD CHROME',
+    colors: { primary: '#f5c542', secondary: '#fff1b8', frame: '#2b2416', energy: '#3ef0d0' },
+  },
 ];
 
 export const DEFAULT_LOADOUT: MechLoadout = {
@@ -495,6 +499,43 @@ export const DEFAULT_LOADOUT: MechLoadout = {
     fcs: 20,
   },
 };
+
+export function createStarterSquad(primaryLoadout: MechLoadout): MechLoadout[] {
+  const clone = (l: MechLoadout): MechLoadout => ({
+    ...l,
+    colors: { ...l.colors },
+    tune: { ...l.tune },
+  });
+  return [
+    clone(primaryLoadout),
+    // Slot 2: PHANTOM-X (Hyper-Agility Reverse-Joint Striker!)
+    {
+      head: 'head_valkyrie',
+      core: 'core_aegis',
+      arms: 'arms_razor',
+      legs: 'legs_aero',
+      wings: 'wings_seraph',
+      primary: 'wpn_shotgun',
+      missile: 'msl_micro12',
+      melee: 'mel_twin',
+      colors: { primary: '#1e2c3d', secondary: '#3ef0d0', frame: '#121820', energy: '#7cf7ff' },
+      tune: { durability: 10, mobility: 36, thruster: 28, firepower: 18, fcs: 8 },
+    },
+    // Slot 3: TITAN-REX (Heavy Siege Fortress!)
+    {
+      head: 'head_cyclops',
+      core: 'core_titan',
+      arms: 'arms_bulwark',
+      legs: 'legs_fortress',
+      wings: 'wings_delta',
+      primary: 'wpn_gatling',
+      missile: 'msl_heavy4',
+      melee: 'mel_bunker',
+      colors: { primary: '#5e2329', secondary: '#f5c542', frame: '#1f1c1c', energy: '#ff9d2e' },
+      tune: { durability: 36, mobility: 8, thruster: 18, firepower: 26, fcs: 12 },
+    },
+  ];
+}
 
 export function getPartById(id: string): PartDefinition {
   return PARTS_CATALOG.find((p) => p.id === id) ?? PARTS_CATALOG[0];

@@ -221,6 +221,9 @@ export interface SaveData {
   credits: number;
   unlockedParts: string[];
   loadout: MechLoadout;
+  squadLoadouts?: MechLoadout[];
+  activeSquadIndex?: number;
+  achievements?: string[];
   missionRanks: Record<string, 'S' | 'A' | 'B' | 'C'>;
   arenaClears: string[];
   openWorld: OpenWorldProgress;

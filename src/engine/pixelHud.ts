@@ -85,6 +85,15 @@ export interface HudSnapshot {
   meleeReadyRatio: number; // 0..1
   overdriveReadyRatio?: number; // 0..1
   combatStance?: 'assault' | 'mobility' | 'aegis';
+  enRedline?: boolean;
+  assaultBoosting?: boolean;
+  braking?: boolean;
+  legClassTag?: string;
+  squadIndex?: number;
+  gateChainCount?: number;
+  gateChainTimerRatio?: number;
+  timeOfDayLabel?: string;
+  photoMode?: boolean;
   activeLockCount: number;
   maxLocks: number;
   missileCharging: boolean;
@@ -228,14 +237,19 @@ export class PixelHudRenderer {
     const w = this.canvas.width;
     const h = this.canvas.height;
     ctx.clearRect(0, 0, w, h);
+    if (snap.photoMode) return;
 
     const cx = Math.floor(w * 0.5);
     const cy = Math.floor(h * 0.5);
 
-    // 1. Speed lines when boosting
-    if (snap.boosting || snap.quickBoosting) {
-      ctx.fillStyle = snap.quickBoosting ? 'rgba(62, 240, 208, 0.42)' : 'rgba(255, 224, 150, 0.22)';
-      const lineCount = snap.quickBoosting ? 18 : 10;
+    // 1. Speed lines when boosting or Assault Boosting
+    if (snap.boosting || snap.quickBoosting || snap.assaultBoosting) {
+      ctx.fillStyle = snap.assaultBoosting
+        ? 'rgba(255, 198, 64, 0.44)'
+        : snap.quickBoosting
+          ? 'rgba(62, 240, 208, 0.42)'
+          : 'rgba(255, 224, 150, 0.22)';
+      const lineCount = snap.assaultBoosting ? 20 : snap.quickBoosting ? 18 : 10;
       const seed = Math.floor(snap.timeSec * 30);
       for (let i = 0; i < lineCount; i++) {
         const ang = ((i * 73 + seed * 19) % 360) * (Math.PI / 180);
@@ -475,7 +489,20 @@ export class PixelHudRenderer {
     this.drawText(`HDG ${String(deg).padStart(3, '0')}`, cx, 6, '#edf2f7', 'center');
 
     if (snap.zoneName && !snap.bossName) {
-      this.drawText(snap.zoneName, cx, 16, '#ffd23f', 'center');
+      const tod = snap.timeOfDayLabel ? ` // ${snap.timeOfDayLabel}` : '';
+      this.drawText(`${snap.zoneName}${tod}`, cx, 16, '#ffd23f', 'center');
+    }
+
+    if ((snap.gateChainCount ?? 0) > 0 && !snap.bossName) {
+      const gw = 76;
+      const gx = Math.floor((w - gw) * 0.5);
+      const gy = snap.zoneName ? 24 : 18;
+      ctx.fillStyle = 'rgba(8, 22, 30, 0.85)';
+      ctx.fillRect(gx, gy, gw, 8);
+      this.drawRectStroke(gx, gy, gw, 8, '#3ef0d0');
+      ctx.fillStyle = '#3ef0d0';
+      ctx.fillRect(gx + 2, gy + 5, Math.round((gw - 4) * Math.max(0, Math.min(1, snap.gateChainTimerRatio ?? 0))), 2);
+      this.drawText(`GATE CHAIN X${snap.gateChainCount}`, cx, gy + 1, '#ffd23f', 'center');
     }
 
     if (snap.bossName && snap.bossHpRatio !== undefined) {
@@ -528,22 +555,53 @@ export class PixelHudRenderer {
       ctx.fillRect(boxX + 3, boxY + 13, Math.round((boxW - 6) * (snap.comboTimerRatio ?? 1)), 2);
     }
 
-    // 7. Bottom-Left Tactical Stance Pill + AP / EN / 4-Weapon Ready Bars (MSL / BLD / ULT)
+    // 7. Bottom-Left Tactical Stance Pill + Squad Tag + AB/BRK/LegClass + AP / EN / 4-Weapon Ready Bars
     const panelX = 6;
     const panelY = h - 41;
+    let pillX = panelX;
     if (snap.combatStance) {
       const stLabel =
         snap.combatStance === 'assault' ? 'X:ATK+' : snap.combatStance === 'mobility' ? 'X:SPD+' : 'X:DEF+';
       const stCol =
         snap.combatStance === 'assault' ? '#ff5c6c' : snap.combatStance === 'mobility' ? '#3ef0d0' : '#ffd23f';
       ctx.fillStyle = 'rgba(10, 15, 22, 0.85)';
-      ctx.fillRect(panelX, panelY - 10, 34, 8);
-      this.drawRectStroke(panelX, panelY - 10, 34, 8, stCol);
-      this.drawText(stLabel, panelX + 17, panelY - 8, stCol, 'center');
+      ctx.fillRect(pillX, panelY - 10, 34, 8);
+      this.drawRectStroke(pillX, panelY - 10, 34, 8, stCol);
+      this.drawText(stLabel, pillX + 17, panelY - 8, stCol, 'center');
+      pillX += 36;
     }
+    if (snap.squadIndex !== undefined) {
+      const sqTag = `U${snap.squadIndex + 1}`;
+      ctx.fillStyle = 'rgba(10, 15, 22, 0.85)';
+      ctx.fillRect(pillX, panelY - 10, 14, 8);
+      this.drawRectStroke(pillX, panelY - 10, 14, 8, '#3ef0d0');
+      this.drawText(sqTag, pillX + 7, panelY - 8, '#3ef0d0', 'center');
+      pillX += 16;
+    }
+    if (snap.assaultBoosting) {
+      ctx.fillStyle = 'rgba(40, 26, 4, 0.9)';
+      ctx.fillRect(pillX, panelY - 10, 14, 8);
+      this.drawRectStroke(pillX, panelY - 10, 14, 8, '#ffd23f');
+      this.drawText('AB', pillX + 7, panelY - 8, '#ffd23f', 'center');
+      pillX += 16;
+    } else if (snap.braking) {
+      ctx.fillStyle = 'rgba(38, 12, 16, 0.9)';
+      ctx.fillRect(pillX, panelY - 10, 18, 8);
+      this.drawRectStroke(pillX, panelY - 10, 18, 8, '#ff5c6c');
+      this.drawText('BRK', pillX + 9, panelY - 8, '#ff5c6c', 'center');
+      pillX += 20;
+    }
+    if (snap.legClassTag) {
+      const lw = snap.legClassTag.length * 4 + 4;
+      ctx.fillStyle = 'rgba(10, 15, 22, 0.8)';
+      ctx.fillRect(pillX, panelY - 10, lw, 8);
+      this.drawRectStroke(pillX, panelY - 10, lw, 8, '#6f879e');
+      this.drawText(snap.legClassTag, pillX + lw * 0.5, panelY - 8, '#b8cbe0', 'center');
+    }
+
     ctx.fillStyle = 'rgba(10, 15, 22, 0.8)';
     ctx.fillRect(panelX, panelY, 94, 36);
-    this.drawRectStroke(panelX, panelY, 94, 36, 'rgba(255, 157, 46, 0.55)');
+    this.drawRectStroke(panelX, panelY, 94, 36, snap.enRedline ? '#ff2442' : 'rgba(255, 157, 46, 0.55)');
 
     const apRatio = Math.max(0, Math.min(1, snap.ap / Math.max(1, snap.maxAp)));
     const enRatio = Math.max(0, Math.min(1, snap.en / Math.max(1, snap.maxEn)));
@@ -556,12 +614,18 @@ export class PixelHudRenderer {
     ctx.fillRect(panelX + 14, panelY + 3, Math.round(52 * apRatio), 5);
     this.drawText(`${Math.ceil(snap.ap)}`, panelX + 91, panelY + 3, '#edf2f7', 'right');
 
-    this.drawText('EN', panelX + 3, panelY + 11, '#ff9d2e');
+    const redFlash = Boolean(snap.enRedline) && Math.floor(snap.timeSec * 16) % 2 === 0;
+    const enCol = snap.enRedline ? (redFlash ? '#ffffff' : '#ff2442') : '#ff9d2e';
+    this.drawText('EN', panelX + 3, panelY + 11, enCol);
     ctx.fillStyle = '#1b2633';
     ctx.fillRect(panelX + 14, panelY + 11, 52, 5);
-    ctx.fillStyle = '#ff9d2e';
+    ctx.fillStyle = enCol;
     ctx.fillRect(panelX + 14, panelY + 11, Math.round(52 * enRatio), 5);
-    this.drawText(`${Math.round(enRatio * 100)}%`, panelX + 91, panelY + 11, '#ffd27a', 'right');
+    if (snap.enRedline) {
+      this.drawText('REDLINE', panelX + 91, panelY + 11, redFlash ? '#ffffff' : '#ff3b4e', 'right');
+    } else {
+      this.drawText(`${Math.round(enRatio * 100)}%`, panelX + 91, panelY + 11, '#ffd27a', 'right');
+    }
 
     // Missile [E], Melee Blade [Q], Overdrive Ultimate [R] readiness bars
     this.drawText('E:MSL', panelX + 3, panelY + 20, snap.missileReadyRatio >= 1 ? '#ffd23f' : '#6c7c8c');
@@ -1142,6 +1206,58 @@ export class PixelHudRenderer {
     // Core frame code stamped cleanly on lower bezel
     if (cp?.coreName) {
       this.drawText(`${cp.coreName}`, cx + bobX, dashY + 26, '#5c7691', 'center');
+    }
+
+    // 7.5 Low-AP Cockpit Damage Cracks & Pulsing HULL CRITICAL Warning
+    const hullRatio = snap.ap / Math.max(1, snap.maxAp);
+    if (hullRatio < 0.32) {
+      const pulse = Math.floor(snap.timeSec * 10) % 2 === 0;
+      const crackCol = pulse ? '#e6f6ff' : 'rgba(255, 59, 78, 0.9)';
+      const drawCrack = (pts: Array<[number, number]>) => {
+        ctx.fillStyle = crackCol;
+        for (let i = 0; i < pts.length - 1; i++) {
+          const [x1, y1] = pts[i];
+          const [x2, y2] = pts[i + 1];
+          const steps = Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1), 1);
+          for (let s = 0; s <= steps; s++) {
+            const px = Math.round(x1 + ((x2 - x1) * s) / steps);
+            const py = Math.round(y1 + ((y2 - y1) * s) / steps);
+            ctx.fillRect(px, py, 1, 1);
+          }
+        }
+      };
+      // Upper-left canopy fracture
+      drawCrack([
+        [10, 8],
+        [22, 16],
+        [29, 28],
+        [44, 34],
+      ]);
+      drawCrack([
+        [22, 16],
+        [36, 14],
+        [48, 22],
+      ]);
+      // Upper-right canopy fracture (deeper when AP < 18%)
+      drawCrack([
+        [w - 12, 10],
+        [w - 26, 20],
+        [w - 34, 32],
+      ]);
+      if (hullRatio < 0.18) {
+        drawCrack([
+          [w - 26, 20],
+          [w - 42, 16],
+          [w - 50, 26],
+        ]);
+      }
+      // Pulsing HULL CRITICAL alert strip
+      if (pulse) {
+        ctx.fillStyle = 'rgba(42, 4, 10, 0.88)';
+        ctx.fillRect(cx - 32, 22, 64, 9);
+        this.drawRectStroke(cx - 32, 22, 64, 9, '#ff2442');
+        this.drawText('HULL CRITICAL', cx, 24, '#ffd23f', 'center');
+      }
     }
 
     // 8. COCKPIT OPTIC BOOT-UP SCAN TRANSITION (when switching into Pilot View!)

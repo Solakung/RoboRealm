@@ -19,6 +19,10 @@ export interface InputState {
   dockPressed: boolean;
   mapTogglePressed: boolean;
   modeSwitchPressed: boolean;
+  assaultBoostPressed: boolean;
+  photoModePressed: boolean;
+  squadSlotPressed: number; // 0 none, 1|2|3 slot
+  squadCyclePressed: boolean;
 }
 
 /**
@@ -54,6 +58,10 @@ export class InputManager {
   private pendingDock = false;
   private pendingMapToggle = false;
   private pendingModeSwitch = false;
+  private pendingAssaultBoost = false;
+  private pendingPhotoMode = false;
+  private pendingSquadSlot = 0;
+  private pendingSquadCycle = false;
 
   private targetCanvas: HTMLElement;
   private active = false;
@@ -167,6 +175,9 @@ export class InputManager {
       | 'dock'
       | 'map'
       | 'modeSwitch'
+      | 'assaultBoost'
+      | 'photoMode'
+      | 'squadCycle'
   ): void {
     if (action === 'quickBoost') this.pendingQuickBoost = true;
     else if (action === 'melee') this.pendingMelee = true;
@@ -179,6 +190,9 @@ export class InputManager {
     else if (action === 'dock') this.pendingDock = true;
     else if (action === 'map') this.pendingMapToggle = true;
     else if (action === 'modeSwitch') this.pendingModeSwitch = true;
+    else if (action === 'assaultBoost') this.pendingAssaultBoost = true;
+    else if (action === 'photoMode') this.pendingPhotoMode = true;
+    else if (action === 'squadCycle') this.pendingSquadCycle = true;
   }
 
   private bindEvents(): void {
@@ -197,6 +211,11 @@ export class InputManager {
         if (e.code === 'KeyH') this.pendingDock = true;
         if (e.code === 'KeyM') this.pendingMapToggle = true;
         if (e.code === 'KeyX') this.pendingModeSwitch = true;
+        if (e.code === 'KeyZ') this.pendingAssaultBoost = true;
+        if (e.code === 'KeyP') this.pendingPhotoMode = true;
+        if (e.code === 'Digit1') this.pendingSquadSlot = 1;
+        if (e.code === 'Digit2') this.pendingSquadSlot = 2;
+        if (e.code === 'Digit3') this.pendingSquadSlot = 3;
       }
       this.keys.add(e.code);
       if (['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
@@ -305,6 +324,8 @@ export class InputManager {
       if (edge(10)) this.pendingOverdrive = true;     // L3 (Overdrive Ultimate!)
       if (edge(11)) this.pendingLockToggle = true;    // R3 (Hard-Lock)
       if (edge(12)) this.pendingModeSwitch = true;    // D-Pad Up (Combat Stance Switch)
+      if (edge(13)) this.pendingAssaultBoost = true;  // D-Pad Down (Assault Boost Cruise)
+      if (edge(15)) this.pendingSquadCycle = true;    // D-Pad Right (Squad Tag-In Cycle)
     }
 
     const missileNow = this.mouseMissile || this.touchMissile || this.keys.has('KeyE') || padMissile;
@@ -338,6 +359,10 @@ export class InputManager {
       dockPressed: this.pendingDock,
       mapTogglePressed: this.pendingMapToggle,
       modeSwitchPressed: this.pendingModeSwitch,
+      assaultBoostPressed: this.pendingAssaultBoost,
+      photoModePressed: this.pendingPhotoMode,
+      squadSlotPressed: this.pendingSquadSlot,
+      squadCyclePressed: this.pendingSquadCycle,
     };
 
     this.pendingQuickBoost = false;
@@ -350,6 +375,10 @@ export class InputManager {
     this.pendingDock = false;
     this.pendingMapToggle = false;
     this.pendingModeSwitch = false;
+    this.pendingAssaultBoost = false;
+    this.pendingPhotoMode = false;
+    this.pendingSquadSlot = 0;
+    this.pendingSquadCycle = false;
 
     return state;
   }

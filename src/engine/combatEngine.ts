@@ -17,6 +17,8 @@ import {
   animateMechRig,
   buildEnemyMesh,
   buildEscortCarrier,
+  buildFunnelDroneMesh,
+  buildPixelShadowMesh,
   buildRelayBeacon,
   buildSalvageCrate,
   buildValkyrieMech,
@@ -148,6 +150,9 @@ export interface EngineCallbacks {
     bossId?: string;
   }) => void;
   onOpenWorldStatusChange: (status: OpenWorldHudStatus) => void;
+  onPhotoModeChange?: (active: boolean) => void;
+  onSquadChange?: (idx: number) => void;
+  onAchievementUnlock?: (id: string) => void;
 }
 
 const OPEN_WORLD_CRATES: Array<{ id: string; x: number; y: number; z: number; credits: number }> = [
@@ -206,6 +211,7 @@ export class RoboRealmEngine {
   private playerPos = new THREE.Vector3(0, 75, 0);
   private playerVel = new THREE.Vector3();
   private playerYaw = 0;
+  private legYaw = 0;
   private prevPlayerYaw = 0;
   private playerYawRate = 0;
   private playerPitch = 0;
@@ -218,10 +224,40 @@ export class RoboRealmEngine {
   private divePullupDuration = 0.65;
   private divePullupIntensity = 0;
   private camVertLag = 0;
+  private cameraBobImpulse = 0;
+  private brakingRatio = 0;
+  private enRedlineTimer = 0;
+  private assaultBoosting = false;
+  private airForwardBoostTimer = 0;
+  private boostKickTimer = 0;
+  private boostKickDuration = 0.36;
   private prevThrusterZone: 'off' | 'eco' | 'ab' = 'off';
   private playerAp = 1500;
   private playerEn = 150;
   private cameraMode: CameraMode = 'tps';
+
+  // Ground shadow, autonomous funnels & 3D pixel blade ribbon trail
+  private groundShadow: THREE.Mesh | null = null;
+  private funnels: Array<{ mesh: THREE.Group; phase: number; fireCd: number }> = [];
+  private bladeRibbonMesh: THREE.Mesh | null = null;
+  private bladeRibbonGeo: THREE.BufferGeometry | null = null;
+  private bladeRibbonPts: Array<{ base: THREE.Vector3; tip: THREE.Vector3 }> = [];
+
+  // Squad Tag-In (1/2/3)
+  private squadLoadouts: MechLoadout[] = [];
+  private activeSquadIndex = 0;
+  private squadTagCooldown = 0;
+
+  // Boost Gate Time-Trial Chain
+  private gateChainCount = 0;
+  private gateChainTimer = 0;
+
+  // Photo Mode
+  private photoMode = false;
+  private photoOrbitYaw = 0.45;
+  private photoOrbitPitch = 0.14;
+  private photoOrbitDist = 11.5;
+  private photoPose: 'idle' | 'flight' | 'ultimate' = 'idle';
 
   private primaryCooldown = 0;
   private missileCooldown = 0;
@@ -321,6 +357,7 @@ export class RoboRealmEngine {
     this.canvas = canvas;
     this.hudCanvas = hudCanvas;
     this.currentLoadout = initialLoadout;
+    this.squadLoadouts = [initialLoadout];
     this.callbacks = callbacks;
 
     this.renderer = new THREE.WebGLRenderer({
@@ -328,6 +365,7 @@ export class RoboRealmEngine {
       antialias: false,
       powerPreference: 'high-performance',
       alpha: false,
+      preserveDrawingBuffer: true,
     });
     this.renderer.setPixelRatio(1);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -448,6 +486,288 @@ export class RoboRealmEngine {
     this.cameraShakeAmp = 0;
     this.overdriveCutinTimer = 0;
     this.overdriveBeamFired = false;
+    this.groundShadow = null;
+    this.funnels = [];
+    this.bladeRibbonMesh = null;
+    this.bladeRibbonGeo = null;
+    this.bladeRibbonPts = [];
+    this.legYaw = 0;
+    this.brakingRatio = 0;
+    this.enRedlineTimer = 0;
+    this.assaultBoosting = false;
+    this.airForwardBoostTimer = 0;
+    this.boostKickTimer = 0;
+    this.cameraBobImpulse = 0;
+    this.gateChainCount = 0;
+    this.gateChainTimer = 0;
+    this.squadTagCooldown = 0;
+    if (this.photoMode) {
+      this.photoMode = false;
+      this.callbacks.onPhotoModeChange?.(false);
+    }
+  }
+
+  private haptic(ms: number | number[]): void {
+    try {
+      navigator.vibrate?.(ms);
+    } catch {
+      // Ignore unsupported devices
+    }
+  }
+
+  public setSquadLoadouts(list: MechLoadout[], activeIdx = 0): void {
+    if (list.length > 0) {
+      this.squadLoadouts = list.map((l) => ({
+        ...l,
+        colors: { ...l.colors },
+        tune: { ...l.tune },
+      }));
+      this.activeSquadIndex = Math.max(0, Math.min(this.squadLoadouts.length - 1, activeIdx));
+    }
+  }
+
+  public switchSquadSlot(idx: number): void {
+    if (this.mode !== 'combat' && this.mode !== 'openworld') return;
+    if (this.combatEnded || this.photoMode) return;
+    if (idx < 0 || idx >= this.squadLoadouts.length) return;
+    if (idx === this.activeSquadIndex || this.squadTagCooldown > 0) return;
+
+    const apRatio = Math.max(0.1, this.playerAp / Math.max(1, this.playerStats.maxAp));
+    this.activeSquadIndex = idx;
+    const nextLoadout = this.squadLoadouts[idx];
+    this.currentLoadout = nextLoadout;
+    this.playerStats = computeMechStats(nextLoadout);
+    this.playerAp = Math.min(this.playerStats.maxAp, Math.max(1, Math.round(this.playerStats.maxAp * apRatio)));
+    this.playerEn = Math.min(this.playerStats.maxEn, this.playerEn + this.playerStats.maxEn * 0.3);
+    this.enRedlineTimer = 0;
+    this.squadTagCooldown = 4.0;
+    this.invulnTimer = Math.max(this.invulnTimer, 0.75);
+
+    if (this.playerRig) {
+      this.scene.remove(this.playerRig.root);
+    }
+    this.playerRig = buildValkyrieMech(loadoutToStyleSpec(nextLoadout));
+    this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.rotation.y = this.legYaw;
+    this.scene.add(this.playerRig.root);
+    this.rebuildPlayerFunnels();
+    this.initBladeRibbon();
+
+    // Clear enemy bullets within 48m shockwave
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      if (!p.fromPlayer && p.pos.distanceTo(this.playerPos) <= 48) {
+        this.spawnParticle('spark', p.pos.clone(), new THREE.Vector3(), 0.22, 1.8, 4.0, nextLoadout.colors.energy);
+        this.scene.remove(p.mesh);
+        this.projectiles.splice(i, 1);
+      }
+    }
+
+    // Launch 3 tag-in homing missiles!
+    const tgt = (this.lockedTarget && this.lockedTarget.hp > 0 ? this.lockedTarget : null) ?? this.findNearestLockableEnemy(420);
+    const right = new THREE.Vector3(Math.cos(this.playerYaw), 0, -Math.sin(this.playerYaw));
+    for (let m = 0; m < 3; m++) {
+      const mMesh = new THREE.Mesh(this.missileGeo, new THREE.MeshBasicMaterial({ color: nextLoadout.colors.energy }));
+      const orig = this.playerPos.clone().addScaledVector(right, (m - 1) * 2.8);
+      mMesh.position.copy(orig);
+      this.scene.add(mMesh);
+      const launch = new THREE.Vector3((m - 1) * 0.55, 0.85, 0).normalize();
+      this.projectiles.push({
+        mesh: mMesh,
+        pos: orig,
+        vel: launch.multiplyScalar(130),
+        fromPlayer: true,
+        isMissile: true,
+        damage: 78 * this.playerStats.missileDamageMult,
+        life: 3.8,
+        target: tgt ?? undefined,
+        smokeTimer: 0,
+        speed: 168,
+        turnRate: 7.4,
+      });
+    }
+
+    this.spawnParticle('ring', this.playerPos.clone(), new THREE.Vector3(), 0.48, 3.0, 26.0, nextLoadout.colors.energy);
+    this.spawnParticle('ring', this.playerPos.clone(), new THREE.Vector3(), 0.36, 2.0, 18.0, '#ffd23f');
+    audio.playEquipPart();
+    audio.playQuickBoost();
+    this.haptic([30, 20, 40]);
+    this.bannerAlertText = `TAG-IN // U${idx + 1}`;
+    this.bannerAlertTimer = 1.6;
+    this.callbacks.onSquadChange?.(idx);
+  }
+
+  public isPhotoMode(): boolean {
+    return this.photoMode;
+  }
+
+  public togglePhotoMode(): void {
+    if (this.mode !== 'combat' && this.mode !== 'openworld') return;
+    if (this.combatEnded) return;
+    this.photoMode = !this.photoMode;
+    if (this.photoMode) {
+      this.photoOrbitYaw = this.playerYaw + 0.45;
+      this.photoOrbitPitch = 0.14;
+      this.photoOrbitDist = 11.5;
+      this.photoPose = 'idle';
+      if (document.pointerLockElement) document.exitPointerLock?.();
+      if (this.playerRig) this.playerRig.root.visible = true;
+      audio.playUiClick(true);
+    } else {
+      if (this.playerRig) this.playerRig.root.visible = this.cameraMode === 'tps';
+      audio.playUiClick(false);
+    }
+    this.callbacks.onPhotoModeChange?.(this.photoMode);
+  }
+
+  public setPhotoPose(pose: 'idle' | 'flight' | 'ultimate'): void {
+    this.photoPose = pose;
+    audio.playUiClick(false);
+  }
+
+  public orbitPhotoCamera(dx: number, dy: number): void {
+    this.photoOrbitYaw -= dx * 0.008;
+    this.photoOrbitPitch = Math.max(-0.45, Math.min(0.85, this.photoOrbitPitch + dy * 0.006));
+  }
+
+  public capturePhotoDataUrl(): string {
+    this.renderer.render(this.scene, this.camera);
+    return this.canvas.toDataURL('image/png');
+  }
+
+  private rebuildPlayerFunnels(): void {
+    for (const f of this.funnels) {
+      this.scene.remove(f.mesh);
+    }
+    this.funnels = [];
+    const hasExtra =
+      this.currentLoadout.wings === 'wings_seraph' || this.currentLoadout.core === 'core_nova';
+    const count = hasExtra ? 4 : 2;
+    for (let i = 0; i < count; i++) {
+      const mesh = buildFunnelDroneMesh(this.currentLoadout.colors.energy);
+      mesh.position.copy(this.playerPos);
+      this.scene.add(mesh);
+      this.funnels.push({ mesh, phase: (i / count) * Math.PI * 2, fireCd: 0.7 + i * 0.35 });
+    }
+  }
+
+  private updateFunnels(dt: number): void {
+    if (this.funnels.length === 0) return;
+    const tgt =
+      (this.lockedTarget && this.lockedTarget.hp > 0 ? this.lockedTarget : null) ??
+      this.findNearestLockableEnemy(280);
+    const right = new THREE.Vector3(Math.cos(this.playerYaw), 0, -Math.sin(this.playerYaw));
+    const back = new THREE.Vector3(Math.sin(this.playerYaw), 0, Math.cos(this.playerYaw));
+
+    for (let i = 0; i < this.funnels.length; i++) {
+      const f = this.funnels[i];
+      f.phase += dt * 1.9;
+      const side = Math.cos(f.phase) * 4.8;
+      const elev = 2.6 + Math.sin(f.phase * 1.4) * 1.6;
+      const depth = 2.2 + Math.sin(f.phase) * 1.8;
+      const desired = this.playerPos
+        .clone()
+        .addScaledVector(right, side)
+        .addScaledVector(back, depth)
+        .add(new THREE.Vector3(0, elev, 0));
+      f.mesh.position.lerp(desired, Math.min(1, 9.5 * dt));
+      if (tgt) {
+        f.mesh.lookAt(tgt.pos);
+      } else {
+        f.mesh.rotation.y = this.playerYaw;
+      }
+
+      f.fireCd -= dt;
+      if (!this.combatEnded && tgt && tgt.hp > 0 && tgt.pos.distanceTo(this.playerPos) <= 280 && f.fireCd <= 0) {
+        f.fireCd = 1.1;
+        const dir = tgt.pos.clone().sub(f.mesh.position).normalize();
+        const beam = new THREE.Mesh(
+          new THREE.BoxGeometry(0.32, 0.32, 4.2),
+          new THREE.MeshBasicMaterial({ color: this.currentLoadout.colors.energy })
+        );
+        beam.position.copy(f.mesh.position);
+        beam.lookAt(tgt.pos);
+        this.scene.add(beam);
+        this.projectiles.push({
+          mesh: beam,
+          pos: f.mesh.position.clone(),
+          vel: dir.multiplyScalar(225),
+          fromPlayer: true,
+          isMissile: false,
+          damage: 24 * this.playerStats.primaryDamageMult,
+          life: 1.5,
+          smokeTimer: 0,
+          speed: 225,
+          turnRate: 0,
+        });
+      }
+    }
+  }
+
+  private initBladeRibbon(): void {
+    if (this.bladeRibbonMesh) {
+      this.scene.remove(this.bladeRibbonMesh);
+      this.bladeRibbonGeo?.dispose();
+    }
+    const segs = 7;
+    const positions = new Float32Array(segs * 2 * 3);
+    const indices: number[] = [];
+    for (let i = 0; i < segs - 1; i++) {
+      const a = i * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      indices.push(a, b, c, b, d, c);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setIndex(indices);
+    const mat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(this.currentLoadout.colors.energy),
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    mesh.visible = false;
+    this.scene.add(mesh);
+    this.bladeRibbonGeo = geo;
+    this.bladeRibbonMesh = mesh;
+    this.bladeRibbonPts = [];
+  }
+
+  private updateBladeRibbon(active: boolean): void {
+    if (!this.bladeRibbonMesh || !this.bladeRibbonGeo || !this.playerRig) return;
+    if (!active) {
+      if (this.bladeRibbonPts.length > 0) this.bladeRibbonPts.length = 0;
+      this.bladeRibbonMesh.visible = false;
+      return;
+    }
+    const blade = this.playerRig.meleeBlade;
+    blade.updateWorldMatrix(true, false);
+    const geom = blade.geometry as THREE.BoxGeometry;
+    const halfD = (geom.parameters?.depth ?? 4.2) * 0.5;
+    const base = new THREE.Vector3(0, 0, halfD).applyMatrix4(blade.matrixWorld);
+    const tip = new THREE.Vector3(0, 0, -halfD).applyMatrix4(blade.matrixWorld);
+    this.bladeRibbonPts.unshift({ base, tip });
+    if (this.bladeRibbonPts.length > 7) this.bladeRibbonPts.pop();
+
+    if (this.bladeRibbonPts.length < 2) {
+      this.bladeRibbonMesh.visible = false;
+      return;
+    }
+    const posAttr = this.bladeRibbonGeo.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < 7; i++) {
+      const sample = this.bladeRibbonPts[Math.min(i, this.bladeRibbonPts.length - 1)];
+      posAttr.setXYZ(i * 2, sample.base.x, sample.base.y, sample.base.z);
+      posAttr.setXYZ(i * 2 + 1, sample.tip.x, sample.tip.y, sample.tip.z);
+    }
+    posAttr.needsUpdate = true;
+    const mat = this.bladeRibbonMesh.material as THREE.MeshBasicMaterial;
+    mat.color.set(this.boostKickTimer > 0 ? '#ffd23f' : this.currentLoadout.colors.energy);
+    this.bladeRibbonMesh.visible = true;
   }
 
   /**
@@ -586,12 +906,22 @@ export class RoboRealmEngine {
     this.playerPos.copy(spawnPos);
     this.playerVel.set(0, 0, 0);
     this.playerYaw = 0;
+    this.legYaw = 0;
     this.prevPlayerYaw = 0;
     this.playerYawRate = 0;
     this.playerPitch = -0.04;
     this.playerGrounded = grounded;
     this.playerGroundSkating = false;
     this.playerHeavyLanding = false;
+    this.brakingRatio = 0;
+    this.enRedlineTimer = 0;
+    this.assaultBoosting = false;
+    this.airForwardBoostTimer = 0;
+    this.boostKickTimer = 0;
+    this.cameraBobImpulse = 0;
+    this.squadTagCooldown = 0;
+    this.gateChainCount = 0;
+    this.gateChainTimer = 0;
     this.primaryCooldown = 0;
     this.missileCooldown = 0;
     this.meleeCooldown = 0;
@@ -618,6 +948,13 @@ export class RoboRealmEngine {
     this.playerRig = buildValkyrieMech(loadoutToStyleSpec(loadout));
     this.playerRig.root.position.copy(this.playerPos);
     this.scene.add(this.playerRig.root);
+
+    this.groundShadow = buildPixelShadowMesh();
+    this.groundShadow.position.set(this.playerPos.x, this.playerPos.y - 3.9, this.playerPos.z);
+    this.scene.add(this.groundShadow);
+
+    this.rebuildPlayerFunnels();
+    this.initBladeRibbon();
   }
 
   public startMission(mission: MissionDefinition, loadout: MechLoadout): void {
@@ -736,12 +1073,14 @@ export class RoboRealmEngine {
   }
 
   private populateOpenWorldEnemies(): void {
-    // NW Sky-Spire Patrol
+    // NW Sky-Spire Patrol & Biome Boss
+    this.spawnEnemy('rival', new THREE.Vector3(-420, 200, -340), 'solaris', 'ACE: SKY VALKYRIE', 270, 1150, 'open_boss_solaris');
     this.spawnEnemy('drone', new THREE.Vector3(-340, 175, -260), undefined, 'SPIRE PATROL', 220, 140);
     this.spawnEnemy('drone', new THREE.Vector3(-370, 165, -310), undefined, 'SPIRE PATROL', 220, 140);
     this.spawnEnemy('interceptor', new THREE.Vector3(-450, 210, -370), undefined, 'SPIRE INTERCEPTOR', 240, 220);
 
-    // NE Derelict Arsenal Guard
+    // NE Derelict Arsenal Guard & Biome Boss
+    this.spawnEnemy('rival', new THREE.Vector3(440, 180, -380), 'redline', 'CRIMSON REAPER', 270, 1050, 'open_boss_redline');
     this.spawnEnemy('corvette', new THREE.Vector3(410, 145, -350), undefined, 'SALVAGE CORVETTE', 220, 420);
     this.spawnEnemy('turret', new THREE.Vector3(498, 175, -420), undefined, 'ARSENAL TURRET', 200, 320);
     this.spawnEnemy('drone', new THREE.Vector3(380, 130, -320), undefined, 'WRECK DRONE', 200, 140);
@@ -979,9 +1318,69 @@ export class RoboRealmEngine {
       return;
     }
 
+    if (inp.photoModePressed && !this.combatEnded) {
+      this.togglePhotoMode();
+    }
+
+    if (this.photoMode) {
+      // Freeze world, orbit camera around hero mech & preview selected pose live!
+      if (inp.lookDeltaX !== 0 || inp.lookDeltaY !== 0) {
+        this.photoOrbitYaw -= inp.lookDeltaX * 1.4;
+        this.photoOrbitPitch = Math.max(-0.45, Math.min(0.85, this.photoOrbitPitch + inp.lookDeltaY * 1.1));
+      }
+      if (this.playerRig) {
+        this.playerRig.root.visible = true;
+        this.playerRig.root.position.copy(this.playerPos);
+        this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+        const legStyle = getPartById(this.currentLoadout.legs).style;
+        const coreStyle = getPartById(this.currentLoadout.core).style;
+        animateMechRig(
+          this.playerRig,
+          {
+            mode: this.photoPose === 'idle' ? 'hangar' : 'combat',
+            timeSec: performance.now() * 0.001,
+            grounded: this.photoPose === 'idle',
+            legStyle,
+            coreStyle,
+            speedRatio: this.photoPose === 'flight' ? 1.1 : 0,
+            moveLocalX: 0,
+            moveLocalZ: this.photoPose === 'flight' ? 1 : 0,
+            moveLocalY: 0,
+            pitchRad: this.photoPose === 'flight' ? -0.15 : 0,
+            boosting: this.photoPose === 'flight',
+            assaultBoosting: this.photoPose === 'flight',
+            quickBoosting: false,
+            recoil: 0,
+            meleeTimer: 0,
+            overdriveCutinRatio: this.photoPose === 'ultimate' ? 0.45 : 0,
+          },
+          dt
+        );
+      }
+      const dist = this.photoOrbitDist;
+      const cosP = Math.cos(this.photoOrbitPitch);
+      this.camera.position.set(
+        this.playerPos.x + Math.sin(this.photoOrbitYaw) * dist * cosP,
+        this.playerPos.y + 1.4 + Math.sin(this.photoOrbitPitch) * dist,
+        this.playerPos.z + Math.cos(this.photoOrbitYaw) * dist * cosP
+      );
+      this.camera.lookAt(this.playerPos.x, this.playerPos.y + 1.0, this.playerPos.z);
+      this.camera.fov += (50 - this.camera.fov) * Math.min(1, 10 * dt);
+      this.camera.updateProjectionMatrix();
+      this.hudRenderer.clear();
+      audio.updateFlightAudio({ active: false, thrustLevel: 0, diveSpeed: 0, pullupActive: false });
+      return;
+    }
+
     if (this.paused) {
       audio.updateFlightAudio({ active: false, thrustLevel: 0, diveSpeed: 0, pullupActive: false });
       return;
+    }
+
+    if (inp.squadSlotPressed >= 1 && inp.squadSlotPressed <= 3 && !this.combatEnded) {
+      this.switchSquadSlot(inp.squadSlotPressed - 1);
+    } else if (inp.squadCyclePressed && !this.combatEnded && this.squadLoadouts.length > 1) {
+      this.switchSquadSlot((this.activeSquadIndex + 1) % this.squadLoadouts.length);
     }
 
     if (inp.cameraTogglePressed) {
@@ -1058,6 +1457,14 @@ export class RoboRealmEngine {
 
     dt = rawDt * timeScale;
     this.cameraShakeTimer = Math.max(0, this.cameraShakeTimer - rawDt);
+    this.cameraBobImpulse = Math.max(0, this.cameraBobImpulse - rawDt * 4.2);
+    this.squadTagCooldown = Math.max(0, this.squadTagCooldown - rawDt);
+    this.enRedlineTimer = Math.max(0, this.enRedlineTimer - rawDt);
+    this.boostKickTimer = Math.max(0, this.boostKickTimer - dt);
+    if (this.gateChainTimer > 0) {
+      this.gateChainTimer = Math.max(0, this.gateChainTimer - rawDt);
+      if (this.gateChainTimer <= 0) this.gateChainCount = 0;
+    }
     this.meleeComboWindow = Math.max(0, this.meleeComboWindow - rawDt);
     this.gateBoostTimer = Math.max(0, this.gateBoostTimer - rawDt);
     this.bannerAlertTimer = Math.max(0, this.bannerAlertTimer - rawDt);
@@ -1142,25 +1549,74 @@ export class RoboRealmEngine {
     const flatForward = new THREE.Vector3(-Math.sin(this.playerYaw), 0, -Math.cos(this.playerYaw)).normalize();
     const right = new THREE.Vector3(Math.cos(this.playerYaw), 0, -Math.sin(this.playerYaw)).normalize();
 
-    // 2. Sculpted Terrain Walking, Armored Core Ground Hover-Skate, Gravity Free-Fall, Eco vs AB & Pull-Up Physics!
+    // 2. AAA Mecha Locomotion: Leg-Class Physics, EN Redline, Assault Boost, Skid-Brake, Terrain Slope & Torso Twist!
     const AFTERBURNER_GATE = 0.65;
+    const legStyle = getPartById(this.currentLoadout.legs).style; // 0=Bipedal, 1=Reverse-Joint, 2=Heavy
     const wantsHoriz = Math.abs(inp.moveX) > 0.05 || Math.abs(inp.moveZ) > 0.05;
     const wantsMove = wantsHoriz || Math.abs(inp.moveY) > 0.05;
-    const isBoosting = inp.boostHold && this.playerEn > 4;
+
+    const isRedlined = this.enRedlineTimer > 0;
+    const enUsable = !isRedlined && this.playerEn > 4;
+
+    // Assault Boost toggle (KeyZ / AB button / D-Pad Down) OR hold Shift+W airborne > 0.75s
+    if (!this.playerGrounded && inp.boostHold && inp.moveZ > 0.65 && enUsable) {
+      this.airForwardBoostTimer += rawDt;
+      if (this.airForwardBoostTimer > 0.75 && !this.assaultBoosting) {
+        this.assaultBoosting = true;
+        audio.playThrusterIgnite(true);
+        this.haptic(25);
+        this.spawnParticle('ring', this.playerPos.clone(), new THREE.Vector3(), 0.34, 2.2, 11.0, '#ffd23f');
+      }
+    } else {
+      this.airForwardBoostTimer = 0;
+    }
+
+    if (inp.assaultBoostPressed && !this.combatEnded) {
+      if (this.assaultBoosting) {
+        this.assaultBoosting = false;
+        audio.playUiClick(false);
+      } else if (enUsable) {
+        this.assaultBoosting = true;
+        this.playerGrounded = false;
+        this.playerGroundSkating = false;
+        this.bannerAlertText = 'ASSAULT BOOST';
+        this.bannerAlertTimer = 0.9;
+        audio.playThrusterIgnite(true);
+        this.haptic(28);
+        this.spawnParticle('ring', this.playerPos.clone(), new THREE.Vector3(), 0.36, 2.5, 13.0, '#ffd23f');
+      } else {
+        audio.playDamageAlert();
+      }
+    }
+
+    if (this.assaultBoosting && (isRedlined || inp.moveZ < -0.25)) {
+      this.assaultBoosting = false;
+    }
+
+    const isBoosting = (inp.boostHold || this.assaultBoosting) && enUsable;
     const ecoThrusting = inp.moveY > 0.08 && inp.moveY <= AFTERBURNER_GATE;
-    const abClimbThrusting = inp.moveY > AFTERBURNER_GATE && this.playerEn > 2;
+    const abClimbThrusting = inp.moveY > AFTERBURNER_GATE && !isRedlined && this.playerEn > 2;
     const jumpThrusting = ecoThrusting || abClimbThrusting;
-    const groundSkating = this.playerGrounded && isBoosting && !jumpThrusting && this.quickBoostTimer <= 0;
+    const groundSkating =
+      this.playerGrounded && isBoosting && !this.assaultBoosting && !jumpThrusting && this.quickBoostTimer <= 0;
     this.playerGroundSkating = groundSkating;
-    const afterburnerEngaged = isBoosting || abClimbThrusting || this.quickBoostTimer > 0;
+    const afterburnerEngaged = isBoosting || abClimbThrusting || this.quickBoostTimer > 0 || this.assaultBoosting;
     const thrustersEngaged = afterburnerEngaged || ecoThrusting;
 
-    if (inp.quickBoostPressed && this.playerEn >= this.playerStats.quickBoostCost && this.quickBoostTimer <= 0.05) {
+    const qbSpeedMult = legStyle === 1 ? 1.18 : 1.0;
+
+    if (
+      inp.quickBoostPressed &&
+      !isRedlined &&
+      this.playerEn >= this.playerStats.quickBoostCost &&
+      this.quickBoostTimer <= 0.05
+    ) {
       this.playerEn -= this.playerStats.quickBoostCost;
       this.quickBoostTimer = 0.24;
       this.invulnTimer = 0.36;
       this.playerGrounded = false;
       this.playerGroundSkating = false;
+      this.assaultBoosting = false;
       this.quickBoostDir.set(0, 0, 0);
       this.quickBoostDir.addScaledVector(flatForward, inp.moveZ);
       this.quickBoostDir.addScaledVector(right, inp.moveX);
@@ -1170,10 +1626,10 @@ export class RoboRealmEngine {
       }
       this.quickBoostDir.normalize();
       audio.playQuickBoost();
+      this.haptic(20);
       this.spawnParticle('ring', this.playerPos.clone(), new THREE.Vector3(), 0.28, 1.5, 6.8, this.currentLoadout.colors.energy);
 
       // WUTHERING WAVES / SILVER PALACE PERFECT DODGE ("OVERCLOCK DODGE!")
-      // If dodging right as a hostile bullet/missile is within 24m, trigger time-dilation & EN/ULT surge!
       if (this.overclockTimer <= 0) {
         const nearThreat = this.projectiles.some(
           (p) => !p.fromPlayer && p.pos.distanceTo(this.playerPos) < 24
@@ -1186,6 +1642,8 @@ export class RoboRealmEngine {
           this.cameraShakeTimer = 0.2;
           this.cameraShakeAmp = 0.45;
           audio.playPickup();
+          this.haptic([25, 20, 45]);
+          this.callbacks.onAchievementUnlock?.('overclock_ace');
           this.spawnParticle('ring', this.playerPos.clone(), new THREE.Vector3(), 0.45, 2.2, 18.0, '#3ef0d0');
           this.spawnParticle('ring', this.playerPos.clone(), new THREE.Vector3(), 0.38, 1.8, 13.0, '#ffd23f');
         }
@@ -1193,28 +1651,33 @@ export class RoboRealmEngine {
     }
 
     if (inp.meleePressed && this.meleeCooldown <= 0 && !this.combatEnded) {
-      this.performMeleeDash(forward);
+      if (this.assaultBoosting) {
+        this.performBoostKick(forward);
+      } else {
+        this.performMeleeDash(forward);
+      }
     }
 
-    if (inp.overdrivePressed && this.overdriveCooldown <= 0 && this.playerEn >= 30 && !this.combatEnded) {
+    if (inp.overdrivePressed && this.overdriveCooldown <= 0 && !isRedlined && this.playerEn >= 30 && !this.combatEnded) {
       this.performOverdriveBurst(forward);
     }
 
-    // Crisp Jump Impulse Takeoff when pressing Space/Climb while grounded!
-    // (Note: holding Shift/BOOST on the ground now triggers Armored Core Ground Hover-Skate instead of snapping airborne!)
+    // Crisp Jump Impulse Takeoff (Reverse-Joint legs leap 1.4x higher!)
     if (this.playerGrounded && jumpThrusting) {
       this.playerGrounded = false;
       this.playerGroundSkating = false;
       this.landingTimer = 0;
-      this.playerVel.y = Math.max(this.playerVel.y, abClimbThrusting ? 34 : 24);
+      const jumpMult = legStyle === 1 ? 1.4 : legStyle === 2 ? 0.88 : 1.0;
+      this.playerVel.y = Math.max(this.playerVel.y, (abClimbThrusting ? 34 : 24) * jumpMult);
       const footPos = this.playerPos.clone();
       footPos.y -= 3.8;
+      this.haptic(16);
       this.spawnParticle('ring', footPos, new THREE.Vector3(0, -6, 0), 0.3, 1.8, 9.2, this.currentLoadout.colors.energy);
     }
 
     // Metallic Thruster Gate Ignition Sound (ECO servo-hiss vs AB! afterburner clack+boom!)
     const curThrusterZone: 'off' | 'eco' | 'ab' =
-      isBoosting || abClimbThrusting ? 'ab' : ecoThrusting ? 'eco' : 'off';
+      isBoosting || abClimbThrusting || this.assaultBoosting ? 'ab' : ecoThrusting ? 'eco' : 'off';
     if (curThrusterZone !== this.prevThrusterZone) {
       if (curThrusterZone === 'ab') {
         audio.playThrusterIgnite(true);
@@ -1244,7 +1707,7 @@ export class RoboRealmEngine {
     if (afterburnerEngaged || this.divePullupTimer > 0) {
       this.turboTrailTimer -= rawDt;
       if (this.turboTrailTimer <= 0) {
-        this.turboTrailTimer = this.quickBoostTimer > 0 ? 0.025 : afterburnerEngaged ? 0.042 : 0.055;
+        this.turboTrailTimer = this.assaultBoosting || this.quickBoostTimer > 0 ? 0.025 : afterburnerEngaged ? 0.042 : 0.055;
         const energyCol = this.currentLoadout.colors.energy;
         const backDir = this.playerVel.lengthSq() > 4 ? this.playerVel.clone().normalize().negate() : forward.clone().negate();
         const exhaustOrigin = groundSkating
@@ -1253,15 +1716,15 @@ export class RoboRealmEngine {
             ? this.playerPos.clone().add(new THREE.Vector3(0, -2.9, 0))
             : this.playerPos.clone().addScaledVector(backDir, 2.6);
         const jitter = new THREE.Vector3((Math.random() - 0.5) * 1.4, (Math.random() - 0.5) * 1.4, (Math.random() - 0.5) * 1.4);
-        const exhaustVel = (this.divePullupTimer > 0 ? new THREE.Vector3(0, -34, 0) : backDir.clone().multiplyScalar(this.quickBoostTimer > 0 ? 55 : 34)).add(jitter.clone().multiplyScalar(8));
+        const exhaustVel = (this.divePullupTimer > 0 ? new THREE.Vector3(0, -34, 0) : backDir.clone().multiplyScalar(this.assaultBoosting || this.quickBoostTimer > 0 ? 58 : 34)).add(jitter.clone().multiplyScalar(8));
         this.spawnParticle(
           'spark',
           exhaustOrigin.clone().add(jitter),
           exhaustVel,
-          this.quickBoostTimer > 0 ? 0.24 : 0.18,
-          this.quickBoostTimer > 0 ? 2.4 : 1.75,
+          this.assaultBoosting || this.quickBoostTimer > 0 ? 0.24 : 0.18,
+          this.assaultBoosting || this.quickBoostTimer > 0 ? 2.5 : 1.75,
           0.3,
-          Math.random() < 0.38 ? '#ff9d2e' : energyCol
+          this.assaultBoosting || Math.random() < 0.38 ? '#ffd23f' : energyCol
         );
         if (groundSkating) {
           this.spawnParticle('smoke', exhaustOrigin.clone(), new THREE.Vector3(backDir.x * 10, 4.5, backDir.z * 10), 0.32, 1.4, 4.2);
@@ -1273,8 +1736,8 @@ export class RoboRealmEngine {
             backDir.clone().multiplyScalar(14),
             0.24,
             1.1,
-            this.quickBoostTimer > 0 ? 6.2 : this.divePullupTimer > 0 ? 5.6 : 4.2,
-            this.divePullupTimer > 0 ? '#dce4ed' : Math.random() < 0.4 ? '#ffd23f' : energyCol
+            this.assaultBoosting || this.quickBoostTimer > 0 ? 6.8 : this.divePullupTimer > 0 ? 5.6 : 4.2,
+            this.divePullupTimer > 0 ? '#dce4ed' : this.assaultBoosting || Math.random() < 0.4 ? '#ffd23f' : energyCol
           );
         }
       }
@@ -1283,21 +1746,32 @@ export class RoboRealmEngine {
     const prevVelY = this.playerVel.y;
     const prevGrounded = this.playerGrounded;
     const desiredVel = new THREE.Vector3();
-    const moveDt = this.overclockTimer > 0 ? rawDt * 0.78 : dt; // Player moves fluidly during Overclock Dodge!
+    const moveDt = this.overclockTimer > 0 ? rawDt * 0.78 : dt;
     const mobSpeedMult = this.combatStance === 'mobility' ? 1.2 : 1.0;
     const mobRegenMult = this.combatStance === 'mobility' ? 1.35 : 1.0;
+    const redlineRegenMult = isRedlined ? 0.55 : 1.0;
+    let isCounterBraking = false;
 
+    const prevQbActive = this.quickBoostTimer > 0;
     if (this.quickBoostTimer > 0) {
-      desiredVel.copy(this.quickBoostDir).multiplyScalar(this.playerStats.quickBoostSpeed * mobSpeedMult);
+      desiredVel.copy(this.quickBoostDir).multiplyScalar(this.playerStats.quickBoostSpeed * mobSpeedMult * qbSpeedMult);
       this.playerVel.lerp(desiredVel, Math.min(1, 18 * moveDt));
       this.afterimageTimer -= rawDt;
       if (this.afterimageTimer <= 0) {
         this.afterimageTimer = 0.045;
         this.spawnParticle('spark', this.playerPos.clone(), new THREE.Vector3(), 0.22, 3.8, 0.5, this.currentLoadout.colors.energy);
       }
+    } else if (this.assaultBoosting) {
+      // AC6 / Mecha BREAK Supersonic Assault Boost Horizontal Cruise!
+      this.playerEn = Math.max(0, this.playerEn - 19 * dt);
+      const gateMult = this.gateBoostTimer > 0 ? 1.38 : 1.0;
+      const abDir = forward.clone().addScaledVector(right, inp.moveX * 0.32).normalize();
+      desiredVel.copy(abDir).multiplyScalar(this.playerStats.boostSpeed * 1.38 * mobSpeedMult * gateMult);
+      this.playerVel.lerp(desiredVel, Math.min(1, 9.5 * moveDt));
     } else if (groundSkating) {
-      // ARMORED CORE GROUND HOVER-SKATE: Rapid low-friction skating across sculpted hills & decks!
+      // ARMORED CORE GROUND HOVER-SKATE (Heavy legs skate 1.22x faster!)
       this.playerEn = Math.max(0, this.playerEn - 11 * dt);
+      const skateMult = legStyle === 2 ? 1.22 : 1.0;
       const skateDir = new THREE.Vector3();
       if (wantsHoriz) {
         skateDir.addScaledVector(flatForward, inp.moveZ).addScaledVector(right, inp.moveX);
@@ -1305,21 +1779,35 @@ export class RoboRealmEngine {
       } else {
         skateDir.copy(flatForward);
       }
-      desiredVel.copy(skateDir).multiplyScalar(this.playerStats.boostSpeed * 0.94 * mobSpeedMult);
-      this.playerVel.x += (desiredVel.x - this.playerVel.x) * Math.min(1, 10.5 * moveDt);
-      this.playerVel.z += (desiredVel.z - this.playerVel.z) * Math.min(1, 10.5 * moveDt);
+      desiredVel.copy(skateDir).multiplyScalar(this.playerStats.boostSpeed * 0.94 * mobSpeedMult * skateMult);
+      const curHoriz = Math.hypot(this.playerVel.x, this.playerVel.z);
+      if (curHoriz > 32 && skateDir.lengthSq() > 0.1) {
+        const dot = (this.playerVel.x * skateDir.x + this.playerVel.z * skateDir.z) / curHoriz;
+        if (dot < -0.25) isCounterBraking = true;
+      }
+      const skateLerp = isCounterBraking ? 14.5 : 8.5;
+      this.playerVel.x += (desiredVel.x - this.playerVel.x) * Math.min(1, skateLerp * moveDt);
+      this.playerVel.z += (desiredVel.z - this.playerVel.z) * Math.min(1, skateLerp * moveDt);
       this.playerVel.y = 0;
     } else if (this.playerGrounded) {
-      // Crisp bipedal walking on sculpted island terrain, carrier decks, rooftops & sky-bridges!
-      this.playerEn = Math.min(this.playerStats.maxEn, this.playerEn + this.playerStats.enRegen * 1.45 * mobRegenMult * dt);
+      // Ground Capacitor Dump: 2.2x rapid EN regen while grounded idle/walking!
+      this.playerEn = Math.min(
+        this.playerStats.maxEn,
+        this.playerEn + this.playerStats.enRegen * 2.2 * mobRegenMult * redlineRegenMult * dt
+      );
       if (wantsHoriz) {
         const walkDir = new THREE.Vector3()
           .addScaledVector(flatForward, inp.moveZ)
           .addScaledVector(right, inp.moveX);
         if (walkDir.lengthSq() > 0.001) walkDir.normalize();
         desiredVel.copy(walkDir).multiplyScalar(this.playerStats.cruiseSpeed * 0.58 * mobSpeedMult);
+        const curHoriz = Math.hypot(this.playerVel.x, this.playerVel.z);
+        if (curHoriz > 32) {
+          const dot = (this.playerVel.x * walkDir.x + this.playerVel.z * walkDir.z) / curHoriz;
+          if (dot < -0.25) isCounterBraking = true;
+        }
       }
-      this.playerVel.lerp(desiredVel, Math.min(1, 12 * moveDt));
+      this.playerVel.lerp(desiredVel, Math.min(1, (isCounterBraking ? 14.0 : 10.5) * moveDt));
     } else if (isBoosting || jumpThrusting) {
       // Active Thruster Flight (ECO Hover/Climb vs Afterburner Turbo vs High-G Pull-Up)
       if (isBoosting) {
@@ -1328,7 +1816,10 @@ export class RoboRealmEngine {
         const abRatio = Math.min(1, (inp.moveY - AFTERBURNER_GATE) / (1 - AFTERBURNER_GATE));
         this.playerEn = Math.max(0, this.playerEn - (10 + abRatio * 9) * dt);
       } else if (ecoThrusting) {
-        this.playerEn = Math.min(this.playerStats.maxEn, this.playerEn + this.playerStats.enRegen * 0.28 * mobRegenMult * dt);
+        this.playerEn = Math.min(
+          this.playerStats.maxEn,
+          this.playerEn + this.playerStats.enRegen * 0.28 * mobRegenMult * redlineRegenMult * dt
+        );
       }
 
       const gateMult = this.gateBoostTimer > 0 ? 1.38 : 1.0;
@@ -1354,6 +1845,12 @@ export class RoboRealmEngine {
         }
         if (moveVec.lengthSq() > 0.001) moveVec.normalize();
         desiredVel.copy(moveVec).multiplyScalar(targetSpeed);
+        const curHoriz = Math.hypot(this.playerVel.x, this.playerVel.z);
+        const reqHoriz = Math.hypot(moveVec.x, moveVec.z);
+        if (curHoriz > 32 && reqHoriz > 0.1) {
+          const dot = (this.playerVel.x * moveVec.x + this.playerVel.z * moveVec.z) / (curHoriz * reqHoriz);
+          if (dot < -0.25) isCounterBraking = true;
+        }
       } else if (isBoosting) {
         desiredVel.copy(forward).multiplyScalar(targetSpeed);
       }
@@ -1369,11 +1866,15 @@ export class RoboRealmEngine {
         this.playerVel.z += (desiredVel.z - this.playerVel.z) * horizBlend;
         this.playerVel.y += (desiredVel.y - this.playerVel.y) * Math.min(1, vertArrestRate * moveDt);
       } else {
-        this.playerVel.lerp(desiredVel, Math.min(1, (ecoThrusting && !isBoosting ? 5.6 : 7.8) * moveDt));
+        const airLerp = isCounterBraking ? 11.5 : ecoThrusting && !isBoosting ? 5.2 : 7.0;
+        this.playerVel.lerp(desiredVel, Math.min(1, airLerp * moveDt));
       }
     } else {
-      // THRUSTERS OFF -> REAL GRAVITY & FREE-FALL! (Rapid EN regeneration while falling!)
-      this.playerEn = Math.min(this.playerStats.maxEn, this.playerEn + this.playerStats.enRegen * 1.15 * mobRegenMult * dt);
+      // THRUSTERS OFF -> REAL GRAVITY & FREE-FALL! (Capacitor Dump EN regen: 1.85x!)
+      this.playerEn = Math.min(
+        this.playerStats.maxEn,
+        this.playerEn + this.playerStats.enRegen * 1.85 * mobRegenMult * redlineRegenMult * dt
+      );
 
       const airMove = new THREE.Vector3();
       if (wantsHoriz) {
@@ -1393,15 +1894,38 @@ export class RoboRealmEngine {
       this.playerVel.y = Math.max(terminalFall, this.playerVel.y - gravity * moveDt);
     }
 
+    // Carry 65% momentum when exiting a Quick-Boost (AC6 inertia drift feel!)
+    if (prevQbActive && this.quickBoostTimer <= 0 && this.meleeSlashTimer <= 0 && this.boostKickTimer <= 0) {
+      this.playerVel.multiplyScalar(0.65);
+    }
+
+    // Smooth counter-thrust Skid-Brake / Air-Brake visual & spark puff
+    this.brakingRatio += ((isCounterBraking ? 1 : 0) - this.brakingRatio) * Math.min(1, 14 * rawDt);
+    if (isCounterBraking && Math.random() < 0.45) {
+      const footOrigin = this.playerPos.clone().add(new THREE.Vector3(0, -3.2, 0));
+      this.spawnParticle('spark', footOrigin, this.playerVel.clone().multiplyScalar(0.25), 0.2, 1.8, 0.3, '#ff5c6c');
+    }
+
+    // Trigger EN Redline lockout if capacitor depleted to near-zero!
+    if (this.playerEn <= 0.5 && this.enRedlineTimer <= 0) {
+      this.enRedlineTimer = 1.35;
+      this.assaultBoosting = false;
+      this.bannerAlertText = 'EN REDLINE!';
+      this.bannerAlertTimer = 1.2;
+      audio.playDamageAlert();
+      this.haptic(60);
+    }
+
     this.playerPos.addScaledVector(this.playerVel, moveDt);
 
     // Unified Ground Collision: Sculpted 3D Floating Island Terrain + Walkable Decks/Carrier/Bridges!
     const footOffset = 4.15;
     let landedOnSurface = false;
-    if (this.world && !jumpThrusting && this.quickBoostTimer <= 0 && (!isBoosting || groundSkating)) {
+    let shadowSurfaceY = 4;
+    if (this.world) {
       let bestGroundTop: number | null = null;
+      let highestBelow: number | null = null;
 
-      // 1. Check carrier decks, bridges & spire rooftops
       for (const d of this.world.walkableDecks) {
         if (
           this.playerPos.x >= d.minX &&
@@ -1409,31 +1933,41 @@ export class RoboRealmEngine {
           this.playerPos.z >= d.minZ &&
           this.playerPos.z <= d.maxZ
         ) {
-          const targetY = d.topY + footOffset;
-          if (this.playerPos.y <= targetY + (prevGrounded ? 4.2 : 2.8) && this.playerPos.y >= d.topY - 3.6) {
-            if (bestGroundTop === null || d.topY > bestGroundTop) {
-              bestGroundTop = d.topY;
+          if (d.topY <= this.playerPos.y && (highestBelow === null || d.topY > highestBelow)) {
+            highestBelow = d.topY;
+          }
+          if (!jumpThrusting && this.quickBoostTimer <= 0 && (!isBoosting || groundSkating)) {
+            const targetY = d.topY + footOffset;
+            if (this.playerPos.y <= targetY + (prevGrounded ? 4.2 : 2.8) && this.playerPos.y >= d.topY - 3.6) {
+              if (bestGroundTop === null || d.topY > bestGroundTop) {
+                bestGroundTop = d.topY;
+              }
             }
           }
         }
       }
 
-      // 2. Check sculpted 3D floating island heightfield terrain (supports walking & skating smoothly over hills!)
       const terrainY = this.world.getTerrainHeight(this.playerPos.x, this.playerPos.z);
       if (terrainY !== null) {
-        const targetY = terrainY + footOffset;
-        const slopeSnap = prevGrounded ? 5.4 : 3.2;
-        if (this.playerPos.y <= targetY + slopeSnap && this.playerPos.y >= terrainY - 8.5) {
-          if (bestGroundTop === null || terrainY > bestGroundTop) {
-            bestGroundTop = terrainY;
+        if (terrainY <= this.playerPos.y && (highestBelow === null || terrainY > highestBelow)) {
+          highestBelow = terrainY;
+        }
+        if (!jumpThrusting && this.quickBoostTimer <= 0 && (!isBoosting || groundSkating)) {
+          const targetY = terrainY + footOffset;
+          const slopeSnap = prevGrounded ? 5.4 : 3.2;
+          if (this.playerPos.y <= targetY + slopeSnap && this.playerPos.y >= terrainY - 8.5) {
+            if (bestGroundTop === null || terrainY > bestGroundTop) {
+              bestGroundTop = terrainY;
+            }
           }
         }
       }
 
+      if (highestBelow !== null) shadowSurfaceY = Math.max(4, highestBelow);
+
       if (bestGroundTop !== null) {
         const targetY = bestGroundTop + footOffset;
         if (prevGrounded && Math.abs(targetY - this.playerPos.y) < 5.5) {
-          // Smooth slope-following step without harsh snapping
           this.playerPos.y += (targetY - this.playerPos.y) * Math.min(1, 20 * rawDt);
         } else {
           this.playerPos.y = targetY;
@@ -1456,15 +1990,26 @@ export class RoboRealmEngine {
       this.playerVel.y = Math.min(0, this.playerVel.y);
     }
 
-    // Trigger Impact-Scaled Landing Crouch + Meteor Dust Shockwave + Mechanical Thud on touchdown!
+    // Trigger Impact-Scaled Landing Crouch + Meteor Dust Shockwave + Heavy Leg Seismic Slam!
     if ((landedOnSurface && !prevGrounded && prevVelY < -9) || hitCloudFloor) {
-      const isMeteorSlam = prevVelY < -34;
+      const isMeteorSlam = prevVelY < (legStyle === 2 ? -30 : -34);
       this.playerHeavyLanding = isMeteorSlam;
       this.landingTimer = isMeteorSlam ? 0.56 : prevVelY < -22 ? 0.4 : 0.26;
       audio.playLandingThud(prevVelY < -24);
+      this.haptic(isMeteorSlam ? [40, 20, 55] : 18);
       if (isMeteorSlam) {
         this.cameraShakeTimer = Math.max(this.cameraShakeTimer, 0.28);
-        this.cameraShakeAmp = Math.max(this.cameraShakeAmp, 0.65);
+        this.cameraShakeAmp = Math.max(this.cameraShakeAmp, legStyle === 2 ? 0.95 : 0.65);
+        // Heavy Fortress Legs seismic AoE shockwave on high-speed slam!
+        if (legStyle === 2) {
+          this.spawnParticle('ring', this.playerPos.clone().add(new THREE.Vector3(0, -3.5, 0)), new THREE.Vector3(), 0.55, 4.0, 28.0, '#ffd23f');
+          for (let i = this.enemies.length - 1; i >= 0; i--) {
+            const e = this.enemies[i];
+            if (e.pos.distanceTo(this.playerPos) <= 24 + e.radius) {
+              this.damageEnemy(e, 120, true, false, 2.0);
+            }
+          }
+        }
       }
       const footPos = this.playerPos.clone();
       footPos.y -= 3.8;
@@ -1509,14 +2054,56 @@ export class RoboRealmEngine {
       }
     }
 
-    // 3. Animate Articulated Player Mech Rig (Walk, Hover-Skate, Fall, Landing Crouch, Boost, Melee, Cutscene!)
+    // 3. Independent Lower-Body legYaw + Upper-Body Torso Twist + Terrain Slope Pitch/Roll!
     const inCutin = this.overdriveCutinTimer > 0;
     const cutProg = inCutin ? 1 - this.overdriveCutinTimer / this.overdriveCutinDuration : 0;
     const coreStyle = getPartById(this.currentLoadout.core).style;
+    const wrapAngle = (a: number) => {
+      let r = a;
+      while (r > Math.PI) r -= Math.PI * 2;
+      while (r < -Math.PI) r += Math.PI * 2;
+      return r;
+    };
+
+    const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+    if (inCutin || this.meleeSlashTimer > 0 || this.boostKickTimer > 0 || this.assaultBoosting) {
+      this.legYaw = this.playerYaw;
+    } else if (horizSpeed > 4) {
+      const velYaw = Math.atan2(-this.playerVel.x, -this.playerVel.z);
+      const diff = wrapAngle(velYaw - this.playerYaw);
+      const targetLegYaw = Math.abs(diff) > 0.65 * Math.PI ? velYaw + Math.PI : velYaw;
+      this.legYaw += wrapAngle(targetLegYaw - this.legYaw) * Math.min(1, 8.5 * rawDt);
+    } else {
+      this.legYaw += wrapAngle(this.playerYaw - this.legYaw) * Math.min(1, 4.5 * rawDt);
+    }
+    const torsoTwistRad = Math.max(-1.15, Math.min(1.15, wrapAngle(this.playerYaw - this.legYaw)));
+
+    let slopePitch = 0;
+    let slopeRoll = 0;
+    if (this.playerGrounded && this.world) {
+      const n = this.world.getTerrainNormal(this.playerPos.x, this.playerPos.z);
+      const fwdX = -Math.sin(this.legYaw);
+      const fwdZ = -Math.cos(this.legYaw);
+      const rgtX = Math.cos(this.legYaw);
+      const rgtZ = -Math.sin(this.legYaw);
+      slopePitch = Math.max(-0.36, Math.min(0.36, -(n.x * fwdX + n.z * fwdZ) * 0.85));
+      slopeRoll = Math.max(-0.32, Math.min(0.32, (n.x * rgtX + n.z * rgtZ) * 0.85));
+    }
+
+    // Update Crisp Pixel Ground Shadow under mech
+    if (this.groundShadow) {
+      const altAbove = Math.max(0, this.playerPos.y - footOffset - shadowSurfaceY);
+      const sc = Math.max(0.4, 1.0 - altAbove / 140);
+      this.groundShadow.position.set(this.playerPos.x, shadowSurfaceY + 0.22, this.playerPos.z);
+      this.groundShadow.scale.setScalar(sc);
+      const smat = this.groundShadow.material as THREE.MeshBasicMaterial;
+      smat.opacity = Math.max(0.1, 0.56 * (1 - altAbove / 155));
+      this.groundShadow.visible = altAbove < 145;
+    }
 
     if (this.playerRig) {
       this.playerRig.root.position.copy(this.playerPos);
-      this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+      this.playerRig.root.rotation.set(0, this.legYaw, 0);
 
       const prevStepIdx = Math.floor(this.playerRig.animPhase / Math.PI);
       const speedRatio = this.playerVel.length() / Math.max(1, this.playerStats.boostSpeed);
@@ -1530,6 +2117,16 @@ export class RoboRealmEngine {
           yawRate: this.playerYawRate,
           heavyLanding: this.playerHeavyLanding,
           coreStyle,
+          legStyle,
+          torsoTwistRad,
+          slopePitch,
+          slopeRoll,
+          brakingRatio: this.brakingRatio,
+          assaultBoosting: this.assaultBoosting,
+          boostKickRatio:
+            this.boostKickTimer > 0
+              ? 1 - this.boostKickTimer / Math.max(0.1, this.boostKickDuration)
+              : 0,
           falling: this.playerFalling,
           velY: this.playerVel.y,
           landingRatio: Math.min(1, this.landingTimer / 0.36),
@@ -1557,25 +2154,35 @@ export class RoboRealmEngine {
       );
       if (this.playerGrounded && !this.playerGroundSkating && Math.floor(this.playerRig.animPhase / Math.PI) !== prevStepIdx) {
         audio.playFootstep(Math.floor(this.playerRig.animPhase / Math.PI));
+        this.cameraBobImpulse = legStyle === 2 ? 0.52 : 0.25;
+        this.haptic(legStyle === 2 ? 20 : 10);
+        const stepPos = this.playerPos.clone().add(new THREE.Vector3(0, -3.7, 0));
+        this.spawnParticle('smoke', stepPos, new THREE.Vector3((Math.random() - 0.5) * 6, 2.5, (Math.random() - 0.5) * 6), 0.32, 1.3, legStyle === 2 ? 4.8 : 3.0);
       }
 
       // Show full articulated mech during Overdrive Cutscene even if player was in Cockpit View!
       this.playerRig.root.visible = this.cameraMode === 'tps' || inCutin;
     }
 
+    // Update 3D Pixel Blade Ribbon Trail & Orbiting Autonomous Funnel Drones
+    this.updateBladeRibbon(this.meleeSlashTimer > 0 || this.boostKickTimer > 0);
+    this.updateFunnels(dt);
+
     // Update Continuous Metallic Jet Turbine, Afterburner Rumble & Dive Wind Rush Audio
     const thrustAudioLevel =
-      this.quickBoostTimer > 0
-        ? 1.35
-        : this.divePullupTimer > 0
-          ? 1.18
-          : isBoosting || abClimbThrusting
-            ? 1.0
-            : ecoThrusting
-              ? 0.42 + Math.max(0, inp.moveY) * 0.25
-              : !this.playerGrounded && !this.playerFalling
-                ? 0.16
-                : 0;
+      this.assaultBoosting
+        ? 1.42
+        : this.quickBoostTimer > 0
+          ? 1.35
+          : this.divePullupTimer > 0
+            ? 1.18
+            : isBoosting || abClimbThrusting
+              ? 1.0
+              : ecoThrusting
+                ? 0.42 + Math.max(0, inp.moveY) * 0.25
+                : !this.playerGrounded && !this.playerFalling
+                  ? 0.16
+                  : 0;
     const diveSpeedRatio = !this.playerGrounded && this.playerVel.y < -6 ? Math.min(1, Math.abs(this.playerVel.y) / 68) : 0;
     audio.updateFlightAudio({
       active: !this.combatEnded && (thrustAudioLevel > 0.05 || diveSpeedRatio > 0.08),
@@ -1591,17 +2198,21 @@ export class RoboRealmEngine {
         : cutProg < 0.68
           ? 48
           : 86
-      : this.gateBoostTimer > 0
-        ? 82
-        : this.meleeSlashTimer > 0
-          ? 76
-          : this.quickBoostTimer > 0
-            ? 78
-            : isBoosting
-              ? 71
-              : this.playerFalling
-                ? 67
-                : 64;
+      : this.assaultBoosting
+        ? 85
+        : this.boostKickTimer > 0
+          ? 80
+          : this.gateBoostTimer > 0
+            ? 82
+            : this.meleeSlashTimer > 0
+              ? 76
+              : this.quickBoostTimer > 0
+                ? 78
+                : isBoosting
+                  ? 71
+                  : this.playerFalling
+                    ? 67
+                    : 64;
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, 11 * rawDt);
     this.camera.updateProjectionMatrix();
 
@@ -1654,16 +2265,17 @@ export class RoboRealmEngine {
       }
     } else if (this.cameraMode === 'cockpit') {
       const landDip = Math.min(1, this.landingTimer / 0.34) * -0.75;
-      this.camera.position.set(this.playerPos.x + shakeX, this.playerPos.y + 1.9 + landDip + shakeY, this.playerPos.z);
+      const stepDip = -this.cameraBobImpulse * 0.42;
+      this.camera.position.set(this.playerPos.x + shakeX, this.playerPos.y + 1.9 + landDip + stepDip + shakeY, this.playerPos.z);
       const lookTarget = this.camera.position.clone().addScaledVector(forward, 100);
       this.camera.lookAt(lookTarget);
       this.camera.rotation.z += -inp.moveX * 0.12;
-    } else if (this.meleeSlashTimer > 0) {
+    } else if (this.meleeSlashTimer > 0 || this.boostKickTimer > 0) {
       // Starward / GVG Dynamic Side-Angle Melee Camera (changes angle per combo hit!)
-      const sideSign = this.meleeComboStep === 1 ? -1 : 1;
-      const sideDist = this.meleeComboStep === 2 ? 7.2 : 6.4;
-      const backDist = this.meleeComboStep === 2 ? 11.4 : 9.4;
-      const camHeight = this.meleeComboStep === 1 ? 1.4 : this.meleeComboStep === 2 ? 4.8 : 2.6;
+      const sideSign = this.boostKickTimer > 0 ? 1 : this.meleeComboStep === 1 ? -1 : 1;
+      const sideDist = this.boostKickTimer > 0 ? 7.8 : this.meleeComboStep === 2 ? 7.2 : 6.4;
+      const backDist = this.boostKickTimer > 0 ? 11.8 : this.meleeComboStep === 2 ? 11.4 : 9.4;
+      const camHeight = this.boostKickTimer > 0 ? 2.2 : this.meleeComboStep === 1 ? 1.4 : this.meleeComboStep === 2 ? 4.8 : 2.6;
 
       const camPos = this.playerPos
         .clone()
@@ -1687,13 +2299,13 @@ export class RoboRealmEngine {
       this.camVertLag += (targetVertLag - this.camVertLag) * Math.min(1, 5.2 * rawDt);
 
       const speedPullBack =
-        this.gateBoostTimer > 0 ? 2.6 : this.divePullupTimer > 0 ? 1.8 : this.playerFalling ? 1.6 : abClimbThrusting ? 1.3 : 0;
+        this.assaultBoosting ? 3.4 : this.gateBoostTimer > 0 ? 2.6 : this.divePullupTimer > 0 ? 1.8 : this.playerFalling ? 1.6 : abClimbThrusting ? 1.3 : 0;
       const camBack = (this.quickBoostTimer > 0 ? 15.8 : this.playerGrounded ? 12.2 : 13.6) + speedPullBack;
       const camPos = this.playerPos
         .clone()
         .addScaledVector(forward, -camBack)
         .addScaledVector(right, 2.2);
-      camPos.y += (this.playerGrounded ? 3.4 : 4.1) + this.camVertLag;
+      camPos.y += (this.playerGrounded ? 3.4 : 4.1) + this.camVertLag - this.cameraBobImpulse * 0.25;
       camPos.x += shakeX;
       camPos.y += shakeY;
       this.camera.position.lerp(camPos, Math.min(1, 10.5 * rawDt));
@@ -1808,6 +2420,16 @@ export class RoboRealmEngine {
           gate.cooldown = 2.8;
           this.gateBoostTimer = 1.65;
           this.playerEn = this.playerStats.maxEn;
+          this.enRedlineTimer = 0;
+          this.gateChainCount = this.gateChainTimer > 0 ? this.gateChainCount + 1 : 1;
+          this.gateChainTimer = 14.0;
+          const gateCr = 150 * this.gateChainCount;
+          this.callbacks.onOpenWorldReward({ credits: gateCr });
+          this.bannerAlertText = `GATE CHAIN X${this.gateChainCount} (+${gateCr} CR)`;
+          this.bannerAlertTimer = 1.8;
+          if (this.gateChainCount >= 3) {
+            this.callbacks.onAchievementUnlock?.('gate_racer');
+          }
           const launchDir =
             this.playerVel.lengthSq() > 16
               ? this.playerVel.clone().normalize()
@@ -1818,6 +2440,7 @@ export class RoboRealmEngine {
           this.cameraShakeAmp = 0.45;
           audio.playPickup();
           audio.playQuickBoost();
+          this.haptic([20, 15, 30]);
           this.spawnParticle('ring', gate.pos.clone(), new THREE.Vector3(), 0.48, 4.0, 26.0, '#3ef0d0');
           this.spawnParticle('ring', gate.pos.clone(), new THREE.Vector3(), 0.38, 2.5, 18.0, '#ffd23f');
         }
@@ -2206,6 +2829,64 @@ export class RoboRealmEngine {
     });
   }
 
+  /**
+   * Armored Core VI Flying Thruster BOOST KICK (press Q/F during Assault Boost!).
+   * Massive lunge, heavy knockback, 2.2x ACS stagger impact, and golden shockwave ring.
+   */
+  private performBoostKick(forward: THREE.Vector3): void {
+    const legStyle = getPartById(this.currentLoadout.legs).style;
+    const kickMult = legStyle === 1 ? 1.25 : 1.0;
+    this.assaultBoosting = false;
+    this.boostKickDuration = 0.36;
+    this.boostKickTimer = 0.36;
+    this.meleeCooldown = 0.75;
+    this.invulnTimer = Math.max(this.invulnTimer, 0.44);
+    this.playerGrounded = false;
+    this.landingTimer = 0;
+
+    const kickRange = 64 * kickMult;
+    const tgt =
+      (this.lockedTarget && this.lockedTarget.hp > 0 && this.lockedTarget.pos.distanceTo(this.playerPos) <= 135 * kickMult
+        ? this.lockedTarget
+        : null) ?? this.findBestTargetInCone(0.45);
+    const kickDir = tgt ? tgt.pos.clone().sub(this.playerPos).normalize() : forward.clone();
+    this.meleeFocusTarget = tgt;
+    this.playerYaw = Math.atan2(-kickDir.x, -kickDir.z);
+    this.legYaw = this.playerYaw;
+    this.playerVel.copy(kickDir).multiplyScalar(195 * kickMult);
+    this.quickBoostTimer = 0.22;
+    this.quickBoostDir.copy(kickDir);
+
+    audio.playQuickBoost();
+    audio.playExplosion(false);
+    this.haptic([35, 20, 50]);
+    const impactPos = this.playerPos.clone().addScaledVector(kickDir, 7);
+    this.spawnParticle('ring', impactPos, new THREE.Vector3(), 0.45, 3.2, 24.0, '#ffd23f');
+    this.spawnParticle('ring', this.playerPos.clone(), new THREE.Vector3(), 0.32, 2.0, 14.0, '#ff9d2e');
+
+    const stanceDmgMult = this.combatStance === 'assault' ? 1.22 : 1.0;
+    let landed = false;
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+      if (e.pos.distanceTo(this.playerPos) <= kickRange + e.radius) {
+        e.vel.copy(kickDir).multiplyScalar(185);
+        e.vel.y += 42;
+        e.fireCooldown = Math.max(e.fireCooldown, 1.8);
+        this.damageEnemy(e, 210 * this.playerStats.meleeDamageMult * stanceDmgMult, true, false, 2.2);
+        landed = true;
+      }
+    }
+    if (landed) {
+      this.hitstopTimer = 0.07;
+      this.cameraShakeTimer = 0.3;
+      this.cameraShakeAmp = 1.05;
+      this.haptic([45, 25, 65]);
+      this.bannerAlertText = 'BOOST KICK!';
+      this.bannerAlertTimer = 1.0;
+      this.callbacks.onAchievementUnlock?.('assault_kicker');
+    }
+  }
+
   private performMeleeDash(forward: THREE.Vector3): void {
     const blade = getPartById(this.currentLoadout.melee);
     const st = blade.weaponStats!;
@@ -2355,6 +3036,8 @@ export class RoboRealmEngine {
       this.playerEn = Math.min(this.playerStats.maxEn, this.playerEn + 22);
       this.overdriveCooldown = Math.max(0, this.overdriveCooldown - 1.5);
       audio.playPickup();
+      this.haptic([30, 15, 45]);
+      this.callbacks.onAchievementUnlock?.('first_parry');
       this.spawnParticle('ring', this.playerPos.clone(), new THREE.Vector3(), 0.42, 2.4, 18.0, '#ffd23f');
       this.spawnDamagePopup(
         this.playerPos.clone().add(new THREE.Vector3(0, 6.2, 0)),
@@ -3042,7 +3725,13 @@ export class RoboRealmEngine {
     }
   }
 
-  private damageEnemy(e: EnemyEntity, amount: number, heavy: boolean, isUltimate = false): void {
+  private damageEnemy(
+    e: EnemyEntity,
+    amount: number,
+    heavy: boolean,
+    isUltimate = false,
+    staggerMult = 1.0
+  ): void {
     const wasStaggered = e.staggeredTimer > 0;
     const finalDmg = wasStaggered ? amount * 1.75 : amount;
     e.hp -= finalDmg;
@@ -3050,9 +3739,9 @@ export class RoboRealmEngine {
     this.comboCount++;
     this.comboTimer = 4.2;
 
-    // Armored Core VI ACS Stagger buildup (melee, missiles & ultimates deal heavy ACS strain!)
+    // Armored Core VI ACS Stagger buildup (melee, missiles, Boost Kick & ultimates deal heavy ACS strain!)
     if (!wasStaggered && e.hp > 0) {
-      const staggerGain = isUltimate ? amount * 1.1 : heavy ? amount * 0.85 : amount * 0.42;
+      const staggerGain = (isUltimate ? amount * 1.1 : heavy ? amount * 0.85 : amount * 0.42) * staggerMult;
       e.stagger = Math.min(e.maxStagger, e.stagger + staggerGain);
       if (e.stagger >= e.maxStagger) {
         e.staggeredTimer = 3.8;
@@ -3060,6 +3749,8 @@ export class RoboRealmEngine {
         this.cameraShakeTimer = Math.max(this.cameraShakeTimer, 0.24);
         this.cameraShakeAmp = Math.max(this.cameraShakeAmp, 0.72);
         audio.playExplosion(false);
+        this.haptic([35, 15, 35]);
+        this.callbacks.onAchievementUnlock?.('acs_breaker');
         this.spawnParticle('ring', e.pos.clone(), new THREE.Vector3(), 0.48, 3.0, 22.0, '#ffd23f');
         this.spawnDamagePopup(e.pos.clone().add(new THREE.Vector3(0, e.radius + 3.2, 0)), 'ACS BREAK!', '#ffd23f', true);
       }
@@ -3081,6 +3772,10 @@ export class RoboRealmEngine {
       this.killCount++;
       const isBig = e.type === 'boss_archon' || e.type === 'corvette' || e.type === 'rival';
       audio.playExplosion(isBig);
+      if (isBig) this.haptic([55, 25, 75]);
+      if (e.type === 'boss_archon' || e.type === 'rival') {
+        this.callbacks.onAchievementUnlock?.('boss_slayer');
+      }
       this.spawnParticle('explosion', e.pos.clone(), new THREE.Vector3(), 0.55, 4, isBig ? 24 : 13);
       this.spawnParticle('ring', e.pos.clone(), new THREE.Vector3(), 0.45, 3, isBig ? 26 : 12, '#ff9d2e');
       for (let k = 0; k < (isBig ? 6 : 3); k++) {
@@ -3465,6 +4160,14 @@ export class RoboRealmEngine {
       };
     }
 
+    const legStyle = getPartById(this.currentLoadout.legs).style;
+    const legClassTag = legStyle === 1 ? 'RJ' : legStyle === 2 ? 'HVY' : 'BIP';
+    let timeOfDayLabel: string | undefined;
+    if (isOW && this.world?.getTimeOfDay) {
+      const tod = this.world.getTimeOfDay();
+      timeOfDayLabel = tod < 0.42 ? 'DAY' : tod < 0.62 ? 'DUSK' : tod < 0.88 ? 'NIGHT' : 'DAWN';
+    }
+
     const snap: HudSnapshot = {
       cameraMode: this.overdriveCutinTimer > 0 ? 'tps' : this.cameraMode,
       ap: this.playerAp,
@@ -3488,6 +4191,15 @@ export class RoboRealmEngine {
       meleeReadyRatio: 1 - Math.min(1, this.meleeCooldown / Math.max(0.1, bladeCd)),
       overdriveReadyRatio: 1 - Math.min(1, this.overdriveCooldown / 7.5),
       combatStance: this.combatStance,
+      enRedline: this.enRedlineTimer > 0,
+      assaultBoosting: this.assaultBoosting,
+      braking: this.brakingRatio > 0.3,
+      legClassTag,
+      squadIndex: this.activeSquadIndex,
+      gateChainCount: this.gateChainCount,
+      gateChainTimerRatio: Math.min(1, this.gateChainTimer / 14.0),
+      timeOfDayLabel,
+      photoMode: this.photoMode,
       activeLockCount: this.lockQueue.length,
       maxLocks: this.playerStats.maxLocks,
       missileCharging: this.lockQueue.length > 0 || this.lockAccum > 0,

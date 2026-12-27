@@ -21,15 +21,21 @@ const engine = new RoboRealmEngine(gameCanvas, hudCanvas, save.loadout, {
   onMapToggle: () => uiController?.toggleWorldMap(),
   onOpenWorldReward: (payload) => uiController?.handleOpenWorldReward(payload),
   onOpenWorldStatusChange: (status) => uiController?.handleOpenWorldStatus(status),
+  onPhotoModeChange: (active) => uiController?.handlePhotoModeChange(active),
+  onSquadChange: (idx) => uiController?.handleSquadChange(idx),
+  onAchievementUnlock: (id) => uiController?.handleAchievementUnlock(id),
 });
 
 const touchUI = new TouchControlsUI(touchLayer, engine.getInputManager());
 uiController = new AppUIController(uiLayer, engine, touchUI, save);
+if (save.squadLoadouts) {
+  engine.setSquadLoadouts(save.squadLoadouts, save.activeSquadIndex ?? 0);
+}
 
 // Unlock Web Audio & optionally engage Pointer Lock on viewport click during gameplay
 gameCanvas.addEventListener('click', () => {
   audio.unlock();
-  if (!('ontouchstart' in window)) {
+  if (!('ontouchstart' in window) && !engine.isPhotoMode()) {
     engine.getInputManager().requestPointerLock();
   }
 });

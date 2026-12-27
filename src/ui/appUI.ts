@@ -12,6 +12,7 @@ import {
 import { bt, t } from '../i18n';
 import {
   computeMechStats,
+  createStarterSquad,
   getPartById,
   getPartsBySlot,
   PAINT_PRESETS,
@@ -22,10 +23,19 @@ import { ARENA_MISSIONS, CAMPAIGN_MISSIONS, getMissionById, RIVAL_PROFILES } fro
 import { getPortraitDataUrl } from '../engine/pixelTextures';
 import { OpenWorldHudStatus, RoboRealmEngine } from '../engine/combatEngine';
 import { audio } from '../engine/audio';
-import { resetSaveData, saveGameData } from '../storage';
+import { decodeLoadoutCode, encodeLoadoutCode, resetSaveData, saveGameData } from '../storage';
 import { TouchControlsUI } from './touchControls';
 
 type HangarTab = 'parts' | 'weapons' | 'tune' | 'paint';
+
+const ACHIEVEMENTS: Array<{ id: string; tag: string; th: string; en: string }> = [
+  { id: 'first_parry', tag: 'PARRY', th: 'ปัดกระสุนด้วยดาบครั้งแรก', en: 'Deflect enemy fire with blade' },
+  { id: 'overclock_ace', tag: 'DODGE', th: 'หลบสโลว์โมชัน Overclock', en: 'Trigger Overclock Dodge' },
+  { id: 'acs_breaker', tag: 'BREAK', th: 'ทำลายเกราะ ACS ศัตรู', en: 'Inflict ACS Stagger Break' },
+  { id: 'gate_racer', tag: 'RACER', th: 'บินผ่านประตู Gate Chain x3', en: 'Hit Boost Gate Chain x3' },
+  { id: 'boss_slayer', tag: 'SLAYER', th: 'โค่นบอสหรือเอซศัตรู', en: 'Defeat a Boss or Rival Ace' },
+  { id: 'assault_kicker', tag: 'KICK', th: 'ใช้ Boost Kick กระแทกศัตรู', en: 'Land an AB Boost Kick' },
+];
 
 export class AppUIController {
   private root: HTMLElement;
@@ -53,6 +63,9 @@ export class AppUIController {
   private showSettings = false;
   private showPause = false;
   private showWorldMap = false;
+  private photoModeActive = false;
+  private photoPoseUI: 'idle' | 'flight' | 'ultimate' = 'idle';
+  private shareCodeMsg = '';
   private activeRadio: RadioMessage | null = null;
   private radioTimeout: number | null = null;
 
@@ -61,8 +74,20 @@ export class AppUIController {
     this.engine = engine;
     this.touchUI = touchUI;
     this.save = save;
+    this.ensureSquad();
     this.applySettings();
     this.render();
+  }
+
+  private ensureSquad() {
+    if (!Array.isArray(this.save.squadLoadouts) || this.save.squadLoadouts.length !== 3) {
+      this.save.squadLoadouts = createStarterSquad(this.save.loadout);
+      this.save.activeSquadIndex = 0;
+    }
+    const idx = Math.max(0, Math.min(2, this.save.activeSquadIndex ?? 0));
+    this.save.activeSquadIndex = idx;
+    this.save.squadLoadouts[idx] = this.save.loadout;
+    return this.save.squadLoadouts;
   }
 
   private get lang() {
@@ -94,11 +119,13 @@ export class AppUIController {
       !this.showPause &&
       !this.showWorldMap &&
       !this.showSettings &&
+      !this.photoModeActive &&
       (this.save.settings.forceTouchControls || this.isTouchDevice());
     this.touchUI.setVisible(show);
   }
 
   private persist(): void {
+    this.ensureSquad();
     saveGameData(this.save);
   }
 
@@ -108,8 +135,10 @@ export class AppUIController {
     this.cameFromOpenWorld = true;
     this.showPause = false;
     this.showWorldMap = false;
+    this.photoModeActive = false;
     this.activeRadio = null;
     this.screen = 'combat';
+    this.engine.setSquadLoadouts(this.ensureSquad(), this.save.activeSquadIndex ?? 0);
     this.engine.startOpenWorld(this.save.loadout, this.save.openWorld);
     this.render();
   }
@@ -119,10 +148,51 @@ export class AppUIController {
     this.cameFromOpenWorld = true;
     this.showPause = false;
     this.showWorldMap = false;
+    this.photoModeActive = false;
     this.activeRadio = null;
     this.screen = 'hangar';
     this.engine.enterHangarMode(this.save.loadout);
     this.render();
+  }
+
+  public handlePhotoModeChange(active: boolean): void {
+    this.photoModeActive = active;
+    if (active) this.photoPoseUI = 'idle';
+    this.updateTouchVisibility();
+    if (this.screen === 'combat') {
+      this.renderCombatHudOverlay();
+    }
+  }
+
+  public handleSquadChange(idx: number): void {
+    const squad = this.ensureSquad();
+    if (idx < 0 || idx >= squad.length) return;
+    this.save.activeSquadIndex = idx;
+    this.save.loadout = squad[idx];
+    this.persist();
+    if (this.screen === 'combat' && !this.showWorldMap && !this.photoModeActive) {
+      this.renderCombatHudOverlay();
+    }
+  }
+
+  public handleAchievementUnlock(id: string): void {
+    if (!Array.isArray(this.save.achievements)) this.save.achievements = [];
+    if (this.save.achievements.includes(id)) return;
+    this.save.achievements.push(id);
+    this.save.credits += 500;
+    this.persist();
+    const meta = ACHIEVEMENTS.find((a) => a.id === id);
+    if (meta) {
+      this.showRadio({
+        speaker: 'MEDAL // +500 CR',
+        portrait: 'iris',
+        text: {
+          th: `ปลดล็อกเหรียญเกียรติยศ [${meta.tag}] — ${meta.th}! รับโบนัส +500 CR`,
+          en: `Achievement unlocked [${meta.tag}] — ${meta.en}! +500 CR awarded.`,
+        },
+        duration: 4.5,
+      });
+    }
   }
 
   public handleOpenWorldReward(payload: { credits: number; crateId?: string; relayId?: string; bossId?: string }): void {
@@ -137,12 +207,12 @@ export class AppUIController {
       this.save.openWorld.defeatedBosses.push(payload.bossId);
     }
     this.persist();
-    if (this.screen === 'combat' && !this.showWorldMap) this.renderCombatHudOverlay();
+    if (this.screen === 'combat' && !this.showWorldMap && !this.photoModeActive) this.renderCombatHudOverlay();
   }
 
   public handleOpenWorldStatus(status: OpenWorldHudStatus): void {
     this.openWorldStatus = status;
-    if (this.screen === 'combat' && !this.showPause && !this.showSettings && !this.showWorldMap) {
+    if (this.screen === 'combat' && !this.showPause && !this.showSettings && !this.showWorldMap && !this.photoModeActive) {
       this.renderCombatHudOverlay();
     }
   }
@@ -153,13 +223,17 @@ export class AppUIController {
     if (this.radioTimeout !== null) window.clearTimeout(this.radioTimeout);
     this.radioTimeout = window.setTimeout(() => {
       this.activeRadio = null;
-      if (this.screen === 'combat' && !this.showWorldMap) this.renderCombatHudOverlay();
+      if (this.screen === 'combat' && !this.showWorldMap && !this.photoModeActive) this.renderCombatHudOverlay();
     }, (msg.duration ?? 4.8) * 1000);
-    if (this.screen === 'combat' && !this.showWorldMap) this.renderCombatHudOverlay();
+    if (this.screen === 'combat' && !this.showWorldMap && !this.photoModeActive) this.renderCombatHudOverlay();
   }
 
   public togglePause(): void {
     if (this.screen !== 'combat') return;
+    if (this.photoModeActive) {
+      this.engine.togglePhotoMode();
+      return;
+    }
     if (this.showWorldMap) {
       this.showWorldMap = false;
       this.engine.setPaused(false);
@@ -418,15 +492,29 @@ export class AppUIController {
       `;
     } else if (this.hangarTab === 'paint') {
       const col = this.save.loadout.colors;
+      const unlockedAch = this.save.achievements ?? [];
+      const goldHighlight = unlockedAch.length >= 3;
       const presets = PAINT_PRESETS.map(
-        (pr, idx) => `
-          <button class="px-btn small" data-preset="${idx}" style="justify-content:flex-start;">
+        (pr, idx) => {
+          const isGold = pr.name === 'GOLD CHROME' && goldHighlight;
+          return `
+          <button class="px-btn small" data-preset="${idx}" style="justify-content:flex-start;${isGold ? 'border-color:var(--gold);box-shadow:inset 0 0 0 1px var(--gold),3px 3px 0 rgba(0,0,0,0.7);color:var(--gold);' : ''}">
             <span style="display:inline-block;width:12px;height:12px;background:${pr.colors.primary};border:1px solid #fff;"></span>
             <span style="display:inline-block;width:12px;height:12px;background:${pr.colors.secondary};border:1px solid #fff;"></span>
-            <span>${pr.name}</span>
+            <span>${isGold ? '★ ' : ''}${pr.name}</span>
           </button>
-        `
+        `;
+        }
       ).join('');
+
+      const achBadges = ACHIEVEMENTS.map((a) => {
+        const done = unlockedAch.includes(a.id);
+        return `
+          <div style="padding:4px 6px;border:1px solid ${done ? 'var(--gold)' : 'var(--border-dim)'};background:${done ? '#261f0a' : '#0b111a'};font-size:10px;color:${done ? 'var(--gold)' : '#5f7388'};" title="${l === 'th' ? a.th : a.en}">
+            ${done ? '★' : '□'} ${a.tag}
+          </div>
+        `;
+      }).join('');
 
       tabBody = `
         <div class="panel-scroll">
@@ -436,9 +524,44 @@ export class AppUIController {
           <div class="color-row"><span>${t('colorEnergy', l)}</span><input type="color" class="color-input" data-color="energy" value="${col.energy}" /></div>
           <div style="margin-top:6px;font-size:11px;color:var(--amber);font-weight:700;">${t('presets', l)}</div>
           <div class="preset-grid">${presets}</div>
+
+          <div style="margin-top:10px;padding:8px;background:#0d1522;border:2px solid var(--border-dim);display:flex;flex-direction:column;gap:6px;">
+            <div style="font-size:11px;color:var(--cyan);font-weight:700;">${t('shareCode', l)}</div>
+            <div style="display:flex;gap:6px;">
+              <button id="btn-copy-code" class="px-btn small cyan" style="flex:1;">${t('copyCode', l)}</button>
+              <button id="btn-import-code" class="px-btn small" style="flex:1;">${t('importCode', l)}</button>
+            </div>
+            ${this.shareCodeMsg ? `<div style="font-size:10px;color:var(--gold);">${this.shareCodeMsg}</div>` : ''}
+          </div>
+
+          <div style="margin-top:10px;padding:8px;background:#0d1522;border:2px solid var(--border-dim);display:flex;flex-direction:column;gap:6px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;">
+              <strong style="color:var(--gold);">${t('achievementsTitle', l)}</strong>
+              <span class="px-badge ${goldHighlight ? 'rank-s' : ''}">${unlockedAch.length}/${ACHIEVEMENTS.length}</span>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px;">${achBadges}</div>
+            <div style="font-size:10px;color:var(--text-muted);">${t('goldChromeHint', l)}</div>
+          </div>
         </div>
       `;
     }
+
+    const squad = this.ensureSquad();
+    const activeSq = this.save.activeSquadIndex ?? 0;
+    const squadBarHtml = `
+      <div style="display:flex;align-items:center;gap:6px;padding:6px 8px;background:#0b121c;border-bottom:2px solid var(--border-dim);">
+        <span style="font-size:10px;color:var(--amber);font-weight:700;letter-spacing:0.08em;">${t('squadLabel', l)}</span>
+        ${squad
+          .map(
+            (sq, idx) =>
+              `<button class="px-btn small ${idx === activeSq ? 'active' : ''}" data-squad-slot="${idx}" style="flex:1;padding:4px 6px;">
+                <span style="display:inline-block;width:8px;height:8px;background:${sq.colors.primary};border:1px solid ${sq.colors.energy};"></span>
+                U${idx + 1}
+              </button>`
+          )
+          .join('')}
+      </div>
+    `;
 
     this.root.innerHTML = `
       <div class="hangar-layout">
@@ -463,6 +586,7 @@ export class AppUIController {
         </div>
 
         <div class="px-panel hangar-panel">
+          ${squadBarHtml}
           <div class="tab-row">
             <button class="px-btn small ${this.hangarTab === 'parts' ? 'active' : ''}" data-htab="parts">${t('partsTab', l)}</button>
             <button class="px-btn small ${this.hangarTab === 'weapons' ? 'active' : ''}" data-htab="weapons">${t('weaponsTab', l)}</button>
@@ -499,6 +623,23 @@ export class AppUIController {
       this.render();
     });
 
+    // Squad Slot Switcher (U1 / U2 / U3)
+    this.root.querySelectorAll('[data-squad-slot]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const idx = Number((el as HTMLElement).dataset.squadSlot);
+        const sqList = this.ensureSquad();
+        if (idx < 0 || idx >= sqList.length) return;
+        this.save.activeSquadIndex = idx;
+        this.save.loadout = sqList[idx];
+        this.shareCodeMsg = '';
+        audio.playUiClick(true);
+        this.persist();
+        this.engine.setSquadLoadouts(sqList, idx);
+        this.engine.updateHangarMech(this.save.loadout);
+        this.renderHangar();
+      });
+    });
+
     // Interactive 3D pixel mech drag rotation
     const dragArea = this.root.querySelector('#hangar-drag-area') as HTMLElement;
     let dragging = false;
@@ -521,6 +662,7 @@ export class AppUIController {
       el.addEventListener('click', () => {
         audio.playUiClick(false);
         this.hangarTab = (el as HTMLElement).dataset.htab as HangarTab;
+        this.shareCodeMsg = '';
         this.renderHangar();
       });
     });
@@ -596,7 +738,7 @@ export class AppUIController {
       this.renderHangar();
     });
 
-    // Paint inputs & Presets
+    // Paint inputs, Presets & Share Codes
     this.root.querySelectorAll('[data-color]').forEach((el) => {
       el.addEventListener('input', () => {
         const key = (el as HTMLInputElement).dataset.color as keyof MechColors;
@@ -614,6 +756,43 @@ export class AppUIController {
         this.engine.updateHangarMech(this.save.loadout);
         this.renderHangar();
       });
+    });
+    this.root.querySelector('#btn-copy-code')?.addEventListener('click', () => {
+      const code = encodeLoadoutCode(this.save.loadout);
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard
+          .writeText(code)
+          .then(() => {
+            this.shareCodeMsg = `${t('codeCopied', l)} (${code.slice(0, 14)}...)`;
+            audio.playUiClick(true);
+            this.renderHangar();
+          })
+          .catch(() => {
+            window.prompt(t('shareCode', l), code);
+          });
+      } else {
+        window.prompt(t('shareCode', l), code);
+      }
+    });
+    this.root.querySelector('#btn-import-code')?.addEventListener('click', () => {
+      const raw = window.prompt(t('importCode', l) + ' (RR1-...)');
+      if (!raw) return;
+      const decoded = decodeLoadoutCode(raw);
+      if (!decoded) {
+        this.shareCodeMsg = t('codeInvalid', l);
+        audio.playDamageAlert();
+        this.renderHangar();
+        return;
+      }
+      this.save.loadout = decoded;
+      const sqList = this.ensureSquad();
+      sqList[this.save.activeSquadIndex ?? 0] = decoded;
+      this.shareCodeMsg = 'BUILD IMPORTED!';
+      audio.playEquipPart();
+      this.persist();
+      this.engine.setSquadLoadouts(sqList, this.save.activeSquadIndex ?? 0);
+      this.engine.updateHangarMech(this.save.loadout);
+      this.renderHangar();
     });
   }
 
@@ -749,7 +928,9 @@ export class AppUIController {
       audio.playUiClick(true);
       this.screen = 'combat';
       this.showPause = false;
+      this.photoModeActive = false;
       this.activeRadio = null;
+      this.engine.setSquadLoadouts(this.ensureSquad(), this.save.activeSquadIndex ?? 0);
       this.engine.startMission(m, this.save.loadout);
       this.render();
     });
@@ -757,6 +938,69 @@ export class AppUIController {
 
   private renderCombatHudOverlay(): void {
     const l = this.lang;
+    if (this.photoModeActive) {
+      this.root.innerHTML = `
+        <div id="photo-drag-layer" style="position:fixed;inset:0;pointer-events:auto;cursor:grab;z-index:12;"></div>
+        <div style="position:fixed;bottom:14px;left:50%;transform:translateX(-50%);z-index:20;display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:auto;">
+          <div style="font-size:10px;color:var(--cyan);background:rgba(9,14,22,0.82);padding:2px 8px;border:1px solid var(--cyan);">${t('photoHint', l)}</div>
+          <div class="px-panel" style="padding:6px 8px;display:flex;gap:6px;flex-wrap:wrap;justify-content:center;">
+            <button id="photo-pose-idle" class="px-btn small ${this.photoPoseUI === 'idle' ? 'active' : ''}">${t('poseIdle', l)}</button>
+            <button id="photo-pose-flight" class="px-btn small ${this.photoPoseUI === 'flight' ? 'active' : ''}">${t('poseFlight', l)}</button>
+            <button id="photo-pose-ult" class="px-btn small ${this.photoPoseUI === 'ultimate' ? 'active' : ''}">${t('poseUlt', l)}</button>
+            <button id="photo-save" class="px-btn small primary">${t('savePng', l)}</button>
+            <button id="photo-exit" class="px-btn small danger">${t('exitPhoto', l)}</button>
+          </div>
+        </div>
+      `;
+
+      const dragLayer = this.root.querySelector('#photo-drag-layer') as HTMLElement | null;
+      if (dragLayer) {
+        let dragging = false;
+        let lx = 0;
+        let ly = 0;
+        dragLayer.addEventListener('pointerdown', (e) => {
+          dragging = true;
+          lx = e.clientX;
+          ly = e.clientY;
+          dragLayer.style.cursor = 'grabbing';
+          dragLayer.setPointerCapture?.(e.pointerId);
+        });
+        dragLayer.addEventListener('pointermove', (e) => {
+          if (!dragging) return;
+          this.engine.orbitPhotoCamera(e.clientX - lx, e.clientY - ly);
+          lx = e.clientX;
+          ly = e.clientY;
+        });
+        const stopDrag = () => {
+          dragging = false;
+          dragLayer.style.cursor = 'grab';
+        };
+        dragLayer.addEventListener('pointerup', stopDrag);
+        dragLayer.addEventListener('pointercancel', stopDrag);
+      }
+
+      const setPose = (pose: 'idle' | 'flight' | 'ultimate') => {
+        this.photoPoseUI = pose;
+        this.engine.setPhotoPose(pose);
+        this.renderCombatHudOverlay();
+      };
+      this.root.querySelector('#photo-pose-idle')?.addEventListener('click', () => setPose('idle'));
+      this.root.querySelector('#photo-pose-flight')?.addEventListener('click', () => setPose('flight'));
+      this.root.querySelector('#photo-pose-ult')?.addEventListener('click', () => setPose('ultimate'));
+      this.root.querySelector('#photo-save')?.addEventListener('click', () => {
+        const url = this.engine.capturePhotoDataUrl();
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `roborealm-photo-${Date.now()}.png`;
+        a.click();
+        audio.playPickup();
+      });
+      this.root.querySelector('#photo-exit')?.addEventListener('click', () => {
+        this.engine.togglePhotoMode();
+      });
+      return;
+    }
+
     const m = this.selectedMission;
     const isOW = this.engine.isOpenWorldMode();
     const camLabel = this.engine.getCameraMode() === 'cockpit' ? 'COCKPIT' : 'TPS';
@@ -796,6 +1040,7 @@ export class AppUIController {
         <div class="combat-quick-btns">
           ${isOW ? `<button id="btn-map" class="px-btn small" style="border-color:var(--gold);color:var(--gold);">MAP [M]</button>` : ''}
           ${isOW && ow.nearBase ? `<button id="btn-dock" class="px-btn small primary">${t('dockHangar', l)}</button>` : ''}
+          <button id="btn-photo" class="px-btn small">${t('photoModeBtn', l)}</button>
           <button id="btn-cam" class="px-btn small cyan">${camLabel} [V]</button>
           <button id="btn-pause" class="px-btn small">PAUSE [ESC]</button>
         </div>
@@ -809,6 +1054,9 @@ export class AppUIController {
     });
     this.root.querySelector('#btn-dock')?.addEventListener('click', () => {
       this.handleOpenWorldDock();
+    });
+    this.root.querySelector('#btn-photo')?.addEventListener('click', () => {
+      this.engine.togglePhotoMode();
     });
     this.root.querySelector('#btn-cam')?.addEventListener('click', () => {
       this.engine.toggleCameraMode();
@@ -869,6 +1117,8 @@ export class AppUIController {
       if (!m) return;
       audio.playUiClick(true);
       this.screen = 'combat';
+      this.photoModeActive = false;
+      this.engine.setSquadLoadouts(this.ensureSquad(), this.save.activeSquadIndex ?? 0);
       this.engine.startMission(m, this.save.loadout);
       this.render();
     });
@@ -1126,6 +1376,8 @@ export class AppUIController {
     modal.querySelector('#p-retry')?.addEventListener('click', () => {
       if (!this.selectedMission) return;
       this.showPause = false;
+      this.photoModeActive = false;
+      this.engine.setSquadLoadouts(this.ensureSquad(), this.save.activeSquadIndex ?? 0);
       this.engine.startMission(this.selectedMission, this.save.loadout);
       this.render();
     });
@@ -1241,6 +1493,8 @@ export class AppUIController {
     });
     modal.querySelector('#s-reset')?.addEventListener('click', () => {
       this.save = resetSaveData();
+      const sq = this.ensureSquad();
+      this.engine.setSquadLoadouts(sq, this.save.activeSquadIndex ?? 0);
       this.showSettings = false;
       this.applySettings();
       this.screen = 'title';
